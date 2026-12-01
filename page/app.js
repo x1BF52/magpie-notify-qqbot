@@ -45,8 +45,15 @@
 
   function svcUrl(path) {
     if (!window.__notifyServiceHost) return ""
-    var base = (window.magpie && window.magpie.service) || new URL(".", location.href).href
+    var base = (window.magpie && window.magpie.service) || String(location.href || "").split(/[?#]/)[0].replace(/\/index\.html$/, "/")
     return String(base).replace(/\/+$/, "") + path
+  }
+
+  function svcFetch(url, opts) {
+    var o = Object.assign({ credentials: "include" }, opts || {})
+    return fetch(url, o).catch(function () {
+      return fetch(url, Object.assign({}, opts || {}, { credentials: "omit" }))
+    })
   }
 
   function stopQr() {
@@ -64,7 +71,11 @@
     }
     qrState = { status: "loading", url: "", matrix: null, msg: t("Waiting for scan…"), err: false, timer: null }
     render()
-    fetch(url, { method: "POST" }).then(function (r) { return r.json() }).then(function (d) {
+    // Use GET (safe method) so Sec-Fetch-Site cross-site POST guards never block sandboxed iframes
+    svcFetch(url + "?t=" + Date.now()).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status)
+      return r.json()
+    }).then(function (d) {
       if (!qrState) return
       if (!d || !d.ok || !d.taskId) {
         qrState.status = "error"; qrState.msg = (d && d.error) || "Failed to start QR login"; qrState.err = true; render(); return
@@ -74,7 +85,7 @@
       scheduleQrPoll()
     }).catch(function (e) {
       if (!qrState) return
-      qrState.status = "error"; qrState.msg = String(e && e.message || e); qrState.err = true; render()
+      qrState.status = "error"; qrState.msg = String(e && e.message || e) + " (" + url + ")"; qrState.err = true; render()
     })
   }
 
@@ -83,7 +94,7 @@
     var taskId = qrState.taskId
     qrState.timer = setTimeout(function () {
       if (!qrState || qrState.taskId !== taskId) return
-      fetch(svcUrl("/qqbot/qr/poll?taskId=" + encodeURIComponent(taskId))).then(function (r) { return r.json() }).then(function (d) {
+      svcFetch(svcUrl("/qqbot/qr/poll?taskId=" + encodeURIComponent(taskId) + "&t=" + Date.now())).then(function (r) { return r.json() }).then(function (d) {
         if (!qrState || qrState.taskId !== taskId) return
         if (d && d.status === "completed" && d.appId) {
           stopQr()
@@ -338,10 +349,13 @@
       tb.type = "button"
       tb.addEventListener("click", function () {
         testState[i] = { text: t("Testing…"), err: false }; render()
-        fetch(svcUrl("/test"), {
+        var payload = JSON.stringify({ channel: c, lang: draft.lang })
+        svcFetch(svcUrl("/test"), {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ channel: c, lang: draft.lang }),
+          body: payload,
+        }).catch(function () {
+          return svcFetch(svcUrl("/test?data=" + encodeURIComponent(payload)))
         }).then(function (r) { return r.json() }).then(function (d) {
           testState[i] = d && d.ok ? { text: t("Test push sent!"), err: false } : { text: t("Test failed: ") + ((d && d.error) || "unknown"), err: true }
           render()

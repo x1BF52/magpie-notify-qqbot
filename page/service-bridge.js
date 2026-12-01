@@ -47,10 +47,12 @@
     else w.resolve(m.result)
   })
 
+  var serviceBase = String(location.href || "").split(/[?#]/)[0].replace(/\/index\.html$/, "/").replace(/\/?$/, "/")
+
   var api = {
     theme: null,
     context: {},
-    service: new URL(".", location.href).href,
+    service: serviceBase,
     onTheme: function (fn) { themed.push(fn) },
     options: {
       get: function () { return call("options.get") },

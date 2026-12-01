@@ -63,6 +63,7 @@ function corsHeaders(req) {
   const origin = req.headers?.origin
   return {
     "access-control-allow-origin": origin || "*",
+    ...(origin ? { "access-control-allow-credentials": "true" } : {}),
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "Content-Type",
     "vary": "Origin",
@@ -109,7 +110,7 @@ export async function handleRequest(req, res) {
       return replyJson(req, res, 200, { ok: true })
     }
 
-    if (req.method === "POST" && path === "/qqbot/qr/start") {
+    if ((req.method === "POST" || req.method === "GET") && path === "/qqbot/qr/start") {
       pruneTasks()
       const { taskId, key } = await createBindTask()
       const url = buildConnectUrl(taskId)
@@ -143,8 +144,14 @@ export async function handleRequest(req, res) {
       return replyJson(req, res, 200, { ok: true, status: "pending" })
     }
 
-    if (req.method === "POST" && path === "/test") {
-      const body = await readJson(req)
+    if ((req.method === "POST" || req.method === "GET") && path === "/test") {
+      let body
+      if (req.method === "GET") {
+        const raw = u.searchParams.get("data") || ""
+        try { body = raw ? JSON.parse(raw) : {} } catch { return replyJson(req, res, 400, { ok: false, error: "invalid json" }) }
+      } else {
+        body = await readJson(req)
+      }
       const ch = body?.channel
       if (!ch || typeof ch !== "object") return replyJson(req, res, 400, { ok: false, error: "missing channel" })
       const zh = body?.lang === "zh"
