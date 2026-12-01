@@ -69,7 +69,8 @@
     "Test": { zh: "测试", "zh-TW": "測試", ja: "テスト", de: "Test" },
     "Testing…": { zh: "测试中…", "zh-TW": "測試中…", ja: "テスト中…", de: "Teste…" },
     "Test push sent!": { zh: "测试推送发送成功！", "zh-TW": "測試推播發送成功！", ja: "テスト送信に成功しました！", de: "Testnachricht gesendet!" },
-    "Test failed: ": { zh: "测试失败：", "zh-TW": "測試失敗：", ja: "テスト失敗：", de: "Test fehlgeschlagen: " }
+    "Test failed: ": { zh: "测试失败：", "zh-TW": "測試失敗：", ja: "テスト失敗：", de: "Test fehlgeschlagen: " },
+    "Plugin service unavailable. Restart Magpie (or container) after updating the plugin, or run node qqbot-login.mjs.": { zh: "未连接到插件本地服务（window.magpie.service 为空）。请重启一次 Magpie 容器让 page.service 生效；若 Magpie 版本较旧，可在容器内执行 node qqbot-login.mjs 扫码。", "zh-TW": "未連線到外掛本機服務。請重啟 Magpie 容器，或在容器內執行 node qqbot-login.mjs 掃碼。", ja: "プラグインサービスに接続できません。Magpie を再起動するか node qqbot-login.mjs を実行してください。", de: "Plugin-Dienst nicht erreichbar. Magpie neu starten oder node qqbot-login.mjs ausführen." }
   }
   var lang = "en"
   var listeners = []

@@ -56,7 +56,11 @@
   function startQr() {
     stopQr()
     var url = svcUrl("/qqbot/qr/start")
-    if (!url) return
+    if (!url) {
+      qrState = { status: "error", url: "", matrix: null, msg: t("Plugin service unavailable. Restart Magpie (or container) after updating the plugin, or run node qqbot-login.mjs."), err: true, timer: null }
+      render()
+      return
+    }
     qrState = { status: "loading", url: "", matrix: null, msg: t("Waiting for scan…"), err: false, timer: null }
     render()
     fetch(url, { method: "POST" }).then(function (r) { return r.json() }).then(function (d) {
@@ -417,12 +421,10 @@
     var h = el("div", "head")
     h.appendChild(el("h2", "", t("Channels")))
     var acts = el("div", "head-actions")
-    if (svcUrl("/qqbot/qr/start")) {
-      var qrb = el("button", "primary", t("QQ QR Bind"))
-      qrb.type = "button"
-      qrb.addEventListener("click", startQr)
-      acts.appendChild(qrb)
-    }
+    var qrb = el("button", "primary", t("QQ QR Bind"))
+    qrb.type = "button"
+    qrb.addEventListener("click", startQr)
+    acts.appendChild(qrb)
     acts.appendChild(menu(t("Add channel"), Object.keys(KINDS).map(function (k) { return [k, t(KINDS[k].name)] }), "", function (kind) {
       draft.channels.push({ type: kind }); change(); render()
     }))
