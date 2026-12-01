@@ -26,6 +26,7 @@
         ["target", "Target ID (OpenID / Channel ID)", "text", 1]
       ],
       advanced: [
+        ["markdown", "Markdown format", "bool", 0, null, true],
         ["scene", "Scene", "menu", 0, [["c2c", "QQ Private (C2C)"], ["group", "QQ Group"], ["channel", "Guild Channel"], ["dms", "Guild DM"]], "c2c"],
         ["sandbox", "Sandbox", "bool"],
         ["server", "API Server (optional)", "text"]
@@ -321,8 +322,13 @@
         return
       }
       if (f[2] === "bool") {
-        fields.append(lab, toggle(!!c[f[0]], t(f[1]), function (v) {
-          if (v) c[f[0]] = true; else delete c[f[0]]
+        var on = f[5] === true ? c[f[0]] !== false : !!c[f[0]]
+        fields.append(lab, toggle(on, t(f[1]), function (v) {
+          if (f[5] === true) {
+            if (v) delete c[f[0]]; else c[f[0]] = false
+          } else {
+            if (v) c[f[0]] = true; else delete c[f[0]]
+          }
           change()
         }))
         return

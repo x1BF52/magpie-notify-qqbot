@@ -161,9 +161,24 @@ export async function handleRequest(req, res) {
       const ch = body?.channel
       if (!ch || typeof ch !== "object") return replyJson(req, res, 400, { ok: false, error: "missing channel" })
       const zh = body?.lang === "zh"
+      const qqMd = ch.type === "qqbot" && ch.markdown !== false
       const m = zh
-        ? { title: "✅ Magpie Notify 测试推送", body: "渠道连通正常，后续任务完成或失败时会推送到这里。", ok: true, event: { kind: "test" } }
-        : { title: "✅ Magpie Notify test push", body: "Channel is working. Future turn completions and failures will arrive here.", ok: true, event: { kind: "test" } }
+        ? {
+            title: "✅ Magpie Notify 测试推送",
+            body: qqMd
+              ? "渠道连通正常，已开启 **Markdown** 渲染（支持 `代码块`、加粗、引用等）。\n\n> 后续任务完成或失败时会推送到这里。"
+              : "渠道连通正常，后续任务完成或失败时会推送到这里。",
+            ok: true,
+            event: { kind: "test" },
+          }
+        : {
+            title: "✅ Magpie Notify test push",
+            body: qqMd
+              ? "Channel is working with **Markdown** rendering (`code`, bold, quotes).\n\n> Future turn completions and failures will arrive here."
+              : "Channel is working. Future turn completions and failures will arrive here.",
+            ok: true,
+            event: { kind: "test" },
+          }
       const result = await send(ch, m)
       return replyJson(req, res, 200, result)
     }

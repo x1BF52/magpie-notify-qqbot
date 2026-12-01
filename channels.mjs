@@ -112,6 +112,26 @@ async function qqAccessToken(c, forceRefresh = false) {
   return job
 }
 
+// Format notification as QQ native Markdown (msg_type: 2).
+// Converts single newlines in plain metadata lines to hard breaks so QQ
+// doesn't collapse them onto one line, while leaving the AI reply's own
+// Markdown (headings, bold, code blocks, lists, quotes) untouched.
+function formatQqMarkdown(m) {
+  const title = String(m.title ?? "").trim()
+  const body = String(m.body ?? "")
+  if (!body) return title ? `### ${title}` : ""
+  const sep = body.indexOf("\n\n")
+  const head = sep >= 0 ? body.slice(0, sep) : body
+  const rest = sep >= 0 ? body.slice(sep + 2) : ""
+  const headIsPlain = !/^\s*(?:```|~~~|#|>|[-*+]\s|\d+\.\s|\|)/m.test(head)
+  const mdHead = headIsPlain ? head.replace(/\n/g, "  \n") : head
+  const parts = []
+  if (title) parts.push(`### ${title}`)
+  if (mdHead) parts.push(mdHead)
+  if (rest) parts.push(rest)
+  return parts.join("\n\n")
+}
+
 async function sendQqBot(c, m) {
   const { scene, target } = qqResolved(c)
   const base = trimSlash(c.server || (c.sandbox ? QQ_SANDBOX_BASE : QQ_API_BASE))
@@ -121,30 +141,35 @@ async function sendQqBot(c, m) {
   else if (scene === "dms") path = `/dms/${encodeURIComponent(target)}/messages`
   else path = `/v2/users/${encodeURIComponent(target)}/messages`
 
+  const isV2 = scene === "c2c" || scene === "group"
   const rawText = m.body ? `${m.title}\n${m.body}` : String(m.title ?? "")
-  const text = (scene === "c2c" || scene === "group") && c.sanitizeUrls !== false && !c.markdown
-    ? sanitizeQqUrls(rawText)
-    : rawText
+  const plainText = isV2 && c.sanitizeUrls !== false ? sanitizeQqUrls(rawText) : rawText
+  const wakeup = scene === "c2c" && c.isWakeup ? { is_wakeup: true } : {}
+  const useMarkdown = isV2 && c.markdown !== false
 
-  let payload
-  if (scene === "c2c" || scene === "group") {
-    payload = c.markdown
-      ? { msg_type: 2, markdown: { content: text } }
-      : { msg_type: 0, content: text }
-    if (scene === "c2c" && c.isWakeup) payload.is_wakeup = true
-  } else {
-    payload = { content: text }
+  const postWithAuth = async (payload) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const auth = await qqAccessToken(c, attempt > 0)
+      if (!auth.ok) return { ok: false, status: auth.status, error: auth.error, authError: true }
+      const res = await post(`${base}${path}`, payload, { Authorization: `QQBot ${auth.token}` })
+      if (res.ok) return { ok: true, status: res.status }
+      const authFailed = res.status === 401 || QQ_AUTH_CODES.has(res.code)
+      if (!authFailed || attempt > 0) return { ok: false, status: res.status, error: res.error, authError: authFailed }
+    }
+    return { ok: false, error: "QQ Bot send failed", authError: false }
   }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const auth = await qqAccessToken(c, attempt > 0)
-    if (!auth.ok) return { ok: false, status: auth.status, error: auth.error }
-    const res = await post(`${base}${path}`, payload, { Authorization: `QQBot ${auth.token}` })
-    if (res.ok) return { ok: true, status: res.status }
-    const authFailed = res.status === 401 || QQ_AUTH_CODES.has(res.code)
-    if (!authFailed || attempt > 0) return { ok: false, status: res.status, error: res.error }
+  if (useMarkdown) {
+    const mdRes = await postWithAuth({ msg_type: 2, markdown: { content: formatQqMarkdown(m) }, ...wakeup })
+    if (mdRes.ok || mdRes.authError) return { ok: mdRes.ok, status: mdRes.status, ...(mdRes.error ? { error: mdRes.error } : {}) }
+    // Fallback to plain text if this bot lacks native Markdown permission or QQ rejects the Markdown payload
+    const plainRes = await postWithAuth({ msg_type: 0, content: plainText, ...wakeup })
+    return { ok: plainRes.ok, status: plainRes.status, ...(plainRes.error ? { error: plainRes.error } : {}) }
   }
-  return { ok: false, error: "QQ Bot send failed" }
+
+  const payload = isV2 ? { msg_type: 0, content: plainText, ...wakeup } : { content: rawText }
+  const res = await postWithAuth(payload)
+  return { ok: res.ok, status: res.status, ...(res.error ? { error: res.error } : {}) }
 }
 
 export const kinds = {

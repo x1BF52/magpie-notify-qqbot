@@ -53,6 +53,7 @@
     "Guild Channel": { zh: "QQ 频道子频道", "zh-TW": "QQ 頻道子頻道", ja: "ギルドチャンネル", de: "Guild-Kanal" },
     "Guild DM": { zh: "QQ 频道私信", "zh-TW": "QQ 頻道私訊", ja: "ギルド DM", de: "Guild-DM" },
     "Target ID (OpenID / Channel ID)": { zh: "目标 ID（OpenID）", "zh-TW": "目標 ID（OpenID）", ja: "宛先 ID（OpenID）", de: "Ziel-ID (OpenID)" },
+    "Markdown format": { zh: "Markdown 渲染", "zh-TW": "Markdown 渲染", ja: "Markdown 形式", de: "Markdown-Format" },
     "Sandbox": { zh: "沙箱环境", "zh-TW": "沙箱環境", ja: "サンドボックス", de: "Sandbox" },
     "API Server (optional)": { zh: "API 地址（可选）", "zh-TW": "API 位址（選填）", ja: "API サーバー（任意）", de: "API-Server (optional)" },
     "Advanced options": { zh: "高级选项", "zh-TW": "進階選項", ja: "詳細設定", de: "Erweiterte Optionen" },

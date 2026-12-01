@@ -1169,21 +1169,22 @@ test("qqbot fetches and caches access_token, supports c2c/group/channel/dms and 
   }
 
   const base = { type: "qqbot", appId: "102030", appSecret: "my-secret" }
+  // c2c/group default to native Markdown (msg_type: 2)
   expect((await send({ ...base, scene: "c2c", target: "USER_OPENID" }, m)).ok).toBe(true)
   expect(tokenCount).toBe(1)
   expect(calls[0].url).toBe("https://api.bot.qq.com/app/getAppAccessToken")
   expect(JSON.parse(calls[0].body)).toEqual({ appId: "102030", clientSecret: "my-secret" })
   expect(calls[1].url).toBe("https://api.bot.qq.com/v2/users/USER_OPENID/messages")
   expect(calls[1].init.headers.Authorization).toBe("QQBot tok-1")
-  expect(JSON.parse(calls[1].body)).toEqual({ msg_type: 0, content: "T\nB" })
+  expect(JSON.parse(calls[1].body)).toEqual({ msg_type: 2, markdown: { content: "### T\n\nB" } })
 
   // second send reuses cached token
   expect((await send({ ...base, scene: "group", target: "GRP_OPENID" }, m)).ok).toBe(true)
   expect(tokenCount).toBe(1)
   expect(calls[2].url).toBe("https://api.bot.qq.com/v2/groups/GRP_OPENID/messages")
-  expect(JSON.parse(calls[2].body)).toEqual({ msg_type: 0, content: "T\nB" })
+  expect(JSON.parse(calls[2].body)).toEqual({ msg_type: 2, markdown: { content: "### T\n\nB" } })
 
-  // guild channel & dms & sandbox & markdown
+  // guild channel & dms & sandbox & explicit plain-text / wakeup
   expect((await send({ ...base, scene: "channel", target: "CH_1", sandbox: true }, m)).ok).toBe(true)
   expect(calls[3].url).toBe("https://sandbox.api.sgroup.qq.com/channels/CH_1/messages")
   expect(JSON.parse(calls[3].body)).toEqual({ content: "T\nB" })
@@ -1192,8 +1193,38 @@ test("qqbot fetches and caches access_token, supports c2c/group/channel/dms and 
   expect(calls[4].url).toBe("https://api.bot.qq.com/dms/GUILD_1/messages")
   expect(JSON.parse(calls[4].body)).toEqual({ content: "T\nB" })
 
-  expect((await send({ ...base, openid: "USER_2", markdown: true, isWakeup: true }, m)).ok).toBe(true)
-  expect(JSON.parse(calls[5].body)).toEqual({ msg_type: 2, markdown: { content: "T\nB" }, is_wakeup: true })
+  expect((await send({ ...base, openid: "USER_2", markdown: false, isWakeup: true }, m)).ok).toBe(true)
+  expect(JSON.parse(calls[5].body)).toEqual({ msg_type: 0, content: "T\nB", is_wakeup: true })
+})
+
+test("qqbot preserves AI Markdown blocks and falls back to plain text if Markdown is rejected", async () => {
+  let sendCount = 0
+  answer = (url) => {
+    if (url.endsWith("/app/getAppAccessToken")) return Response.json({ access_token: "tok-md", expires_in: 7200 })
+    sendCount++
+    if (sendCount === 1) return Response.json({ id: "msg_md" })
+    if (sendCount === 2) return new Response(JSON.stringify({ code: 40054008, message: "markdown not allowed" }), { status: 400 })
+    return Response.json({ id: "msg_plain_fallback" })
+  }
+  const c = { type: "qqbot", appId: "102030", appSecret: "sec-md", target: "U1" }
+  const aiMsg = {
+    title: "✅ Claude Code 完成",
+    body: "用时 1 分钟\n模型: sonnet\n密钥: my-mac\n\n**完成**\n```js\nconsole.log(1)\n```",
+    ok: true,
+  }
+  expect((await send(c, aiMsg)).ok).toBe(true)
+  expect(JSON.parse(calls.at(-1).body)).toEqual({
+    msg_type: 2,
+    markdown: { content: "### ✅ Claude Code 完成\n\n用时 1 分钟  \n模型: sonnet  \n密钥: my-mac\n\n**完成**\n```js\nconsole.log(1)\n```" },
+  })
+
+  // When QQ rejects msg_type: 2 (no permission), automatically fall back to sanitized msg_type: 0
+  const fb = await send(c, { title: "T", body: "Visit https://example.com/a", ok: true })
+  expect(fb.ok).toBe(true)
+  expect(sendCount).toBe(3)
+  const fallbackBody = JSON.parse(calls.at(-1).body)
+  expect(fallbackBody.msg_type).toBe(0)
+  expect(fallbackBody.content).toContain("https:\u200b//example.\u200bcom/a")
 })
 
 test("qqbot refreshes token once on 401 and sanitizes URLs in C2C plain text", async () => {
@@ -1208,7 +1239,7 @@ test("qqbot refreshes token once on 401 and sanitizes URLs in C2C plain text", a
     if (sendCount === 1) return new Response(JSON.stringify({ code: 11244, message: "token expired" }), { status: 401 })
     return Response.json({ id: "msg_ok" })
   }
-  const c = { type: "qqbot", appId: "102030", appSecret: "sec", target: "U1" }
+  const c = { type: "qqbot", appId: "102030", appSecret: "sec", target: "U1", markdown: false }
   const res = await send(c, { ...m, body: "See https://example.com/a.html now" })
   expect(res.ok).toBe(true)
   expect(tokenCount).toBe(2)
