@@ -11,6 +11,8 @@ import { opensTurn, ending, hasTools, firstWords, compacting, continued, notific
 import { send, usable } from "./channels.mjs"
 import { lookupFromDisk, matchesKeyList } from "./caller-keys.mjs"
 import { BindStatus, decryptSecret, qrConnect } from "./qqbot-qr.mjs"
+import { qrMatrix } from "./qr-matrix.mjs"
+import { handleRequest, resetServiceTasks } from "./service.mjs"
 
 const realFetch = globalThis.fetch
 let calls = []
@@ -1371,4 +1373,78 @@ test("qqbot-qr: create_bind_task, expired refresh, poll COMPLETED, and AES-256-G
   expect(expiredCount).toBe(1)
   expect(cred).toEqual({ appId: "102999", appSecret: "super-secret-xyz", userOpenid: "OPENID_ABC" })
   expect(decryptSecret(encrypt("hello", keys["task-2"]), keys["task-2"])).toBe("hello")
+})
+
+test("qrMatrix generates valid square finder-patterned QR matrix for QQ bind URL", () => {
+  const url = "https://q.qq.com/qqbot/openclaw/connect.html?task_id=abc1234567890&_wv=2"
+  const mat = qrMatrix(url)
+  expect(mat.length).toBeGreaterThan(28)
+  expect(mat.length).toBe(mat[0].length)
+  // Top-left 7x7 finder pattern border & 3x3 center
+  for (let i = 0; i < 7; i++) {
+    expect(mat[0][i]).toBe(true)
+    expect(mat[6][i]).toBe(true)
+    expect(mat[i][0]).toBe(true)
+    expect(mat[i][6]).toBe(true)
+  }
+  expect(mat[3][3]).toBe(true)
+  expect(mat[1][1]).toBe(false)
+})
+
+test("service.mjs handles /qqbot/qr/start, /qqbot/qr/poll, and /test endpoints", async () => {
+  resetServiceTasks()
+  const encrypt = (plain, keyB64) => {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv("aes-256-gcm", Buffer.from(keyB64, "base64"), iv)
+    const ct = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()])
+    return Buffer.concat([iv, ct, cipher.getAuthTag()]).toString("base64")
+  }
+  let savedKey = ""
+  answer = (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (url.endsWith("/lite/create_bind_task")) {
+      savedKey = body.key
+      return Response.json({ retcode: 0, data: { task_id: "srv-task-1" } })
+    }
+    if (url.endsWith("/lite/poll_bind_result")) {
+      return Response.json({
+        retcode: 0,
+        data: { status: BindStatus.COMPLETED, bot_appid: "109999", bot_encrypt_secret: encrypt("srv-sec", savedKey), user_openid: "U_SRV" },
+      })
+    }
+    return Response.json({ ok: true })
+  }
+
+  const invoke = async (method, url, body) => {
+    let status = 0, raw = ""
+    const chunks = body ? [Buffer.from(JSON.stringify(body))] : []
+    const req = {
+      method, url,
+      on(ev, fn) {
+        if (ev === "data") for (const c of chunks) fn(c)
+        if (ev === "end") fn()
+      },
+    }
+    const res = {
+      writeHead(s) { status = s },
+      end(b) { raw = String(b || "") },
+    }
+    await handleRequest(req, res)
+    return { status, data: JSON.parse(raw) }
+  }
+
+  const started = await invoke("POST", "/qqbot/qr/start")
+  expect(started.status).toBe(200)
+  expect(started.data.ok).toBe(true)
+  expect(started.data.taskId).toBe("srv-task-1")
+  expect(started.data.url).toContain("task_id=srv-task-1")
+  expect(Array.isArray(started.data.matrix)).toBe(true)
+
+  const polled = await invoke("GET", "/qqbot/qr/poll?taskId=srv-task-1")
+  expect(polled.status).toBe(200)
+  expect(polled.data).toEqual({ ok: true, status: "completed", appId: "109999", appSecret: "srv-sec", userOpenid: "U_SRV" })
+
+  const tested = await invoke("POST", "/test", { channel: ntfy, lang: "zh" })
+  expect(tested.status).toBe(200)
+  expect(tested.data.ok).toBe(true)
 })

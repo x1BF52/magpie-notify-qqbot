@@ -52,9 +52,24 @@
     "QQ Group": { zh: "QQ 群聊", "zh-TW": "QQ 群聊", ja: "QQ グループ", de: "QQ Gruppe" },
     "Guild Channel": { zh: "QQ 频道子频道", "zh-TW": "QQ 頻道子頻道", ja: "ギルドチャンネル", de: "Guild-Kanal" },
     "Guild DM": { zh: "QQ 频道私信", "zh-TW": "QQ 頻道私訊", ja: "ギルド DM", de: "Guild-DM" },
-    "Target ID (OpenID / Channel ID)": { zh: "目标 ID（OpenID / 频道 ID）", "zh-TW": "目標 ID（OpenID / 頻道 ID）", ja: "宛先 ID（OpenID / チャンネル ID）", de: "Ziel-ID (OpenID / Kanal-ID)" },
+    "Target ID (OpenID / Channel ID)": { zh: "目标 ID（OpenID）", "zh-TW": "目標 ID（OpenID）", ja: "宛先 ID（OpenID）", de: "Ziel-ID (OpenID)" },
     "Sandbox": { zh: "沙箱环境", "zh-TW": "沙箱環境", ja: "サンドボックス", de: "Sandbox" },
-    "API Server (optional)": { zh: "API 地址（可选）", "zh-TW": "API 位址（選填）", ja: "API サーバー（任意）", de: "API-Server (optional)" }
+    "API Server (optional)": { zh: "API 地址（可选）", "zh-TW": "API 位址（選填）", ja: "API サーバー（任意）", de: "API-Server (optional)" },
+    "Advanced options": { zh: "高级选项（场景 / 沙箱 / 自定义地址）", "zh-TW": "進階選項（場景 / 沙箱 / 自訂位址）", ja: "詳細設定", de: "Erweiterte Optionen" },
+    "QQ QR Bind": { zh: "QQ 扫码绑定", "zh-TW": "QQ 掃碼綁定", ja: "QQ QR 連携", de: "QQ-QR koppeln" },
+    "Scan with mobile QQ to bind your bot": { zh: "用手机 QQ 扫描二维码，或点击下方链接在浏览器/QQ 中打开完成绑定", "zh-TW": "用手機 QQ 掃描 QR 碼，或點擊下方連結完成綁定", ja: "モバイル QQ で QR をスキャンするかリンクを開いて連携", de: "Mit Mobile-QQ scannen oder Link öffnen" },
+    "Open bind link": { zh: "打开官方绑定页", "zh-TW": "開啟官方綁定頁", ja: "公式連携ページを開く", de: "Bind-Link öffnen" },
+    "Copy link": { zh: "复制链接", "zh-TW": "複製連結", ja: "リンクをコピー", de: "Link kopieren" },
+    "Copied": { zh: "已复制", "zh-TW": "已複製", ja: "コピー済み", de: "Kopiert" },
+    "Refresh QR": { zh: "刷新二维码", "zh-TW": "重新整理 QR 碼", ja: "QR を更新", de: "QR aktualisieren" },
+    "Cancel": { zh: "取消", "zh-TW": "取消", ja: "キャンセル", de: "Abbrechen" },
+    "Waiting for scan…": { zh: "等待手机 QQ 扫码确认…", "zh-TW": "等待手機 QQ 掃碼確認…", ja: "スキャン待機中…", de: "Warte auf Scan…" },
+    "QR expired, refreshing…": { zh: "二维码已过期，正在刷新…", "zh-TW": "QR 碼已過期，正在更新…", ja: "QR 期限切れ、更新中…", de: "QR abgelaufen, aktualisiere…" },
+    "QQ Bot bound! Click Save below to apply.": { zh: "QQ 机器人扫码绑定成功！请点击下方「保存」生效。", "zh-TW": "QQ 機器人掃碼綁定成功！請點擊下方「儲存」生效。", ja: "QQ Bot の連携が完了しました。下の「保存」を押してください。", de: "QQ-Bot gekoppelt! Unten auf Speichern klicken." },
+    "Test": { zh: "测试", "zh-TW": "測試", ja: "テスト", de: "Test" },
+    "Testing…": { zh: "测试中…", "zh-TW": "測試中…", ja: "テスト中…", de: "Teste…" },
+    "Test push sent!": { zh: "测试推送发送成功！", "zh-TW": "測試推播發送成功！", ja: "テスト送信に成功しました！", de: "Testnachricht gesendet!" },
+    "Test failed: ": { zh: "测试失败：", "zh-TW": "測試失敗：", ja: "テスト失敗：", de: "Test fehlgeschlagen: " }
   }
   var lang = "en"
   var listeners = []

@@ -4,6 +4,7 @@
 //   node qqbot-login.mjs [--keys my-mac,my-pc] [--min-minutes 3] [--include-text] [--no-test] [--no-save]
 import { execFileSync } from "node:child_process"
 import { qrConnect } from "./qqbot-qr.mjs"
+import { qrMatrix } from "./qr-matrix.mjs"
 import { send } from "./channels.mjs"
 
 function parseArgs(argv) {
@@ -34,13 +35,27 @@ function parseArgs(argv) {
   return args
 }
 
+function renderHalfBlockQr(matrix) {
+  const n = matrix.length
+  const pad = 2
+  const dark = (r, c) => (r >= 0 && r < n && c >= 0 && c < n ? matrix[r][c] : false)
+  const lines = []
+  for (let r = -pad; r < n + pad; r += 2) {
+    let line = ""
+    for (let c = -pad; c < n + pad; c++) {
+      const top = dark(r, c)
+      const bot = dark(r + 1, c)
+      line += top && bot ? "█" : top ? "▀" : bot ? "▄" : " "
+    }
+    lines.push(line)
+  }
+  return lines.join("\n")
+}
+
 function tryRenderQr(url) {
-  // Prefer native qrencode if installed; otherwise fall back cleanly to the clickable URL
+  try { return renderHalfBlockQr(qrMatrix(url)) } catch {}
   try {
     return execFileSync("qrencode", ["-t", "ANSIUTF8", "-m", "2", url], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
-  } catch {}
-  try {
-    return execFileSync("python3", ["-c", "import sys, qrcode; q=qrcode.QRCode(border=1); q.add_data(sys.argv[1]); q.print_ascii(invert=True)", url], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
   } catch {}
   return ""
 }

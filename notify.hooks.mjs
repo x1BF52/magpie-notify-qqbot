@@ -14,6 +14,13 @@
 import { hasTools, opensTurn, ending, firstWords, compacting, continued, background, subagent, progressSummary } from "./turn.mjs"
 import { send, usable, resetChannels } from "./channels.mjs"
 import { normalizeKeys, keyFromContext, replyIdOf, errorTextOf, resolveCallerKey, matchesKeyList, resetCallerKeys } from "./caller-keys.mjs"
+import { startService, DEFAULT_SERVICE_PORT } from "./service.mjs"
+
+// Start the loopback helper service when loaded inside Magpie's plugin host
+// (never during unit tests). Magpie proxies window.magpie.service to it.
+if (!process.env.BUN_TEST && !globalThis.__bunTest && process.env.NODE_ENV !== "test") {
+  startService(DEFAULT_SERVICE_PORT)
+}
 
 // open conversations: key -> { key, base, start, seen, agent, model, cwd, busy, waiting, nested, failed, background, compactedAt }
 //   base     the session (or agent and folder) the conversation runs in
