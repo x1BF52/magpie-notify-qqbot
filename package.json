@@ -3,7 +3,8 @@
   "version": "0.1.5",
   "description": "A push to your phone or team chat when an agent's turn is done or an account is signed out: ntfy, Bark, Gotify, Server酱, Feishu, DingTalk, WeCom, Telegram, QQ Official Bot or a webhook",
   "type": "module",
-  "files": ["notify.hooks.mjs", "turn.mjs", "channels.mjs", "caller-keys.mjs", "service.mjs", "qr-matrix.mjs", "qqbot-qr.mjs", "qqbot-login.mjs", "page/*.html", "page/*.js", "page/*.css", "README.md"],
+  "main": "./index.mjs",
+  "files": ["index.mjs", "notify.hooks.mjs", "turn.mjs", "channels.mjs", "caller-keys.mjs", "service.mjs", "qr-matrix.mjs", "qqbot-qr.mjs", "qqbot-login.mjs", "page/*.html", "page/*.js", "page/*.css", "README.md"],
   "keywords": ["magpie", "magpie-gateway", "magpie-hooks", "notification", "ntfy", "bark", "gotify", "feishu", "dingtalk", "telegram", "qqbot"],
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/x1BF52/magpie-notify-qqbot.git" },
@@ -25,7 +26,8 @@
       "callerKeys": [],
       "includeText": false,
       "lang": "en",
-      "accounts": true
+      "accounts": true,
+      "servicePort": 18427
     }
   },
   "engines": { "bun": ">=1.4.2" }

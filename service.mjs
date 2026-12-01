@@ -1,13 +1,17 @@
-// Tiny loopback-only HTTP service for the Notify plugin page (proxied by
-// Magpie's GUI at window.magpie.service — works inside Docker and behind
-// reverse proxies with no extra port mapping).
+// Loopback-only HTTP service for the Notify plugin page (proxied by Magpie's
+// GUI via magpie.page.service — works inside Docker and behind reverse proxies
+// with no extra port exposure).
 //
-// Endpoints:
+// Serves the Notify UI from ./page/ (without the static page's connect-src 'none'
+// CSP restriction) alongside the local helper API:
 //   GET  /health               -> { ok: true }
 //   POST /qqbot/qr/start       -> { ok: true, taskId, url, matrix }
 //   GET  /qqbot/qr/poll?taskId -> { ok: true, status: "pending"|"expired"|"completed", appId?, appSecret?, userOpenid? }
 //   POST /test                 -> { ok, status?, error? }
 import { createServer } from "node:http"
+import { readFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
+import { join } from "node:path"
 import { BindStatus, buildConnectUrl, createBindTask, decryptSecret, pollBindResult } from "./qqbot-qr.mjs"
 import { qrMatrix } from "./qr-matrix.mjs"
 import { send } from "./channels.mjs"
@@ -15,11 +19,19 @@ import { send } from "./channels.mjs"
 export const DEFAULT_SERVICE_PORT = 18427
 const TASK_TTL = 15 * 60 * 1000
 const MAX_TASKS = 20
+const PAGE_DIR = fileURLToPath(new URL("./page/", import.meta.url))
+
+const STATIC_FILES = {
+  "/": ["service.html", "text/html; charset=utf-8"],
+  "/index.html": ["service.html", "text/html; charset=utf-8"],
+  "/service-bridge.js": ["service-bridge.js", "text/javascript; charset=utf-8"],
+  "/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/i18n.js": ["i18n.js", "text/javascript; charset=utf-8"],
+  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+}
 
 // taskId -> { key, url, at }
 const tasks = new Map()
-let server = null
-let activePort = 0
 
 function pruneTasks() {
   const cutoff = Date.now() - TASK_TTL
@@ -45,11 +57,26 @@ function readJson(req) {
   })
 }
 
-function reply(res, status, data) {
+function corsHeaders(req) {
+  // Inside Magpie's sandboxed iframe ("sandbox allow-scripts"), document origin
+  // is "null", so browsers send Origin: null and require ACAO on fetch replies.
+  const origin = req.headers?.origin
+  return {
+    "access-control-allow-origin": origin || "*",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "Content-Type",
+    "vary": "Origin",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  }
+}
+
+function replyJson(req, res, status, data) {
   const body = JSON.stringify(data)
   res.writeHead(status, {
+    ...corsHeaders(req),
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
     "content-length": Buffer.byteLength(body),
   })
   res.end(body)
@@ -57,11 +84,29 @@ function reply(res, status, data) {
 
 export async function handleRequest(req, res) {
   try {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, corsHeaders(req))
+      res.end()
+      return
+    }
+
     const u = new URL(req.url || "/", "http://127.0.0.1")
-    const path = u.pathname.replace(/\/+$/, "") || "/"
+    const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : "/"
+
+    if (req.method === "GET" && Object.hasOwn(STATIC_FILES, path)) {
+      const [file, type] = STATIC_FILES[path]
+      const buf = await readFile(join(PAGE_DIR, file))
+      res.writeHead(200, {
+        ...corsHeaders(req),
+        "content-type": type,
+        "content-length": buf.length,
+      })
+      res.end(buf)
+      return
+    }
 
     if (req.method === "GET" && path === "/health") {
-      return reply(res, 200, { ok: true })
+      return replyJson(req, res, 200, { ok: true })
     }
 
     if (req.method === "POST" && path === "/qqbot/qr/start") {
@@ -71,19 +116,19 @@ export async function handleRequest(req, res) {
       tasks.set(taskId, { key, url, at: Date.now() })
       let matrix = null
       try { matrix = qrMatrix(url) } catch {}
-      return reply(res, 200, { ok: true, taskId, url, matrix })
+      return replyJson(req, res, 200, { ok: true, taskId, url, matrix })
     }
 
     if (req.method === "GET" && path === "/qqbot/qr/poll") {
       pruneTasks()
       const taskId = u.searchParams.get("taskId") || ""
       const entry = tasks.get(taskId)
-      if (!entry) return reply(res, 200, { ok: true, status: "expired" })
+      if (!entry) return replyJson(req, res, 200, { ok: true, status: "expired" })
       const got = await pollBindResult(taskId)
       if (got.status === BindStatus.COMPLETED) {
         tasks.delete(taskId)
         const appSecret = decryptSecret(got.botEncryptSecret, entry.key)
-        return reply(res, 200, {
+        return replyJson(req, res, 200, {
           ok: true,
           status: "completed",
           appId: got.botAppId,
@@ -93,55 +138,44 @@ export async function handleRequest(req, res) {
       }
       if (got.status === BindStatus.EXPIRED) {
         tasks.delete(taskId)
-        return reply(res, 200, { ok: true, status: "expired" })
+        return replyJson(req, res, 200, { ok: true, status: "expired" })
       }
-      return reply(res, 200, { ok: true, status: "pending" })
+      return replyJson(req, res, 200, { ok: true, status: "pending" })
     }
 
     if (req.method === "POST" && path === "/test") {
       const body = await readJson(req)
       const ch = body?.channel
-      if (!ch || typeof ch !== "object") return reply(res, 400, { ok: false, error: "missing channel" })
+      if (!ch || typeof ch !== "object") return replyJson(req, res, 400, { ok: false, error: "missing channel" })
       const zh = body?.lang === "zh"
       const m = zh
         ? { title: "✅ Magpie Notify 测试推送", body: "渠道连通正常，后续任务完成或失败时会推送到这里。", ok: true, event: { kind: "test" } }
         : { title: "✅ Magpie Notify test push", body: "Channel is working. Future turn completions and failures will arrive here.", ok: true, event: { kind: "test" } }
       const result = await send(ch, m)
-      return reply(res, 200, result)
+      return replyJson(req, res, 200, result)
     }
 
-    return reply(res, 404, { ok: false, error: "not found" })
+    return replyJson(req, res, 404, { ok: false, error: "not found" })
   } catch (e) {
-    return reply(res, 500, { ok: false, error: String(e?.message ?? e).slice(0, 200) })
+    return replyJson(req, res, 500, { ok: false, error: String(e?.message ?? e).slice(0, 200) })
   }
 }
 
 export function startService(port = DEFAULT_SERVICE_PORT) {
   const p = Number(port) || DEFAULT_SERVICE_PORT
-  if (server && activePort === p) return server
-  stopService()
-  activePort = p
-  const s = createServer((req, res) => { handleRequest(req, res) })
-  s.on("error", () => {
-    // Another instance may already hold the port; fail silently so hooks are never affected
-    if (server === s) { server = null; activePort = 0 }
+  return new Promise((resolve, reject) => {
+    const s = createServer((req, res) => { handleRequest(req, res) })
+    const onErr = (err) => reject(err)
+    s.once("error", onErr)
+    s.listen(p, "127.0.0.1", () => {
+      s.off("error", onErr)
+      s.unref?.()
+      resolve({
+        port: s.address()?.port ?? p,
+        close: () => new Promise((done) => { try { s.close(() => done()) } catch { done() } }),
+      })
+    })
   })
-  try {
-    s.listen(p, "127.0.0.1")
-    s.unref?.()
-    server = s
-  } catch {
-    server = null
-    activePort = 0
-  }
-  return server
-}
-
-export function stopService() {
-  if (!server) return
-  try { server.close() } catch {}
-  server = null
-  activePort = 0
 }
 
 export function resetServiceTasks() {

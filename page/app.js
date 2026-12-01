@@ -44,8 +44,9 @@
   var testState = {} // channel index -> { text, err }
 
   function svcUrl(path) {
-    var base = window.magpie && window.magpie.service
-    return base ? String(base).replace(/\/+$/, "") + path : ""
+    if (!window.__notifyServiceHost) return ""
+    var base = (window.magpie && window.magpie.service) || new URL(".", location.href).href
+    return String(base).replace(/\/+$/, "") + path
   }
 
   function stopQr() {
@@ -352,7 +353,7 @@
     }
     var rm = el("button", "quiet", t("Remove"))
     rm.type = "button"
-    rm.addEventListener("click", function () { delete testState[i]; draft.channels.splice(i, 1); change(); render() })
+    rm.addEventListener("click", function () { testState = {}; draft.channels.splice(i, 1); change(); render() })
     head.append(toggle(!c.off, t("Sending"), function (v) { if (v) delete c.off; else c.off = true; box.classList.toggle("paused", !v); change() }), rm)
     box.appendChild(head)
     if (testState[i]) box.appendChild(el("div", "test-msg" + (testState[i].err ? " error" : ""), testState[i].text))
@@ -472,6 +473,19 @@
 
   window.NotifyI18n.onChange(function () { if (draft) render() })
   window.magpie.ready.then(function () { return window.magpie.options.get() }).then(function (o) {
+    // Magpie's static plugin page runs with connect-src 'none'. When Magpie
+    // provides page.service (or we are on local desktop), hand off the iframe
+    // to our loopback service so in-browser QQ QR login and test pushes work.
+    if (!window.__notifyServiceHost) {
+      var port = Number((o && o.servicePort) || 18427)
+      var host = String(location.hostname || "").toLowerCase().replace(/^\[|\]$/g, "")
+      var isLocal = host === "" || host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\./.test(host)
+      var target = (window.magpie && window.magpie.service) || (isLocal && port > 0 ? "http://127.0.0.1:" + port + "/" : "")
+      if (target) {
+        location.replace(target)
+        return
+      }
+    }
     saved = fill(o); draft = fill(o); render()
   }).catch(function () {
     root.textContent = t("Could not read the settings")
