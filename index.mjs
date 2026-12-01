@@ -2,6 +2,7 @@
 // service (127.0.0.1:servicePort) that powers in-browser QQ Official Bot QR
 // binding and live test pushes via Magpie's page.service proxy.
 import { startService, DEFAULT_SERVICE_PORT } from "./service.mjs"
+import { setHostDataDir } from "./caller-keys.mjs"
 
 const RETRY_EVERY = 3_000
 const RETRY_FOR = 11 * 60_000
@@ -11,7 +12,8 @@ let currentPort = 0
 
 export default {
   id: "gateway-notify",
-  async server(_input, opts) {
+  async server(input, opts) {
+    if (input?.directory) setHostDataDir(input.directory)
     const raw = Number(opts?.servicePort ?? DEFAULT_SERVICE_PORT)
     const port = Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : DEFAULT_SERVICE_PORT
     if (running && currentPort === port) {

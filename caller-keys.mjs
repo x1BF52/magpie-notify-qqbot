@@ -19,7 +19,15 @@ const DEFAULT_DELAYS = [0, 150, 400, 900]
 // session -> { id, name, at }
 const sessionCache = new Map()
 let customResolver = null
+let hostDataDir = ""
 let cachedDataDir = ""
+
+export function setHostDataDir(dir) {
+  if (typeof dir === "string" && dir.trim()) {
+    hostDataDir = dir.trim()
+    cachedDataDir = ""
+  }
+}
 
 export function normalizeKeys(raw) {
   if (Array.isArray(raw)) return raw.map((s) => String(s ?? "").trim()).filter(Boolean)
@@ -63,6 +71,7 @@ export function resolveDataDir(explicit) {
     cachedDataDir = ""
   }
   const candidates = []
+  if (hostDataDir) candidates.push(hostDataDir)
   if (process.env.MAGPIE_DATA_DIR) candidates.push(process.env.MAGPIE_DATA_DIR)
   if (process.env.XDG_CONFIG_HOME) candidates.push(join(process.env.XDG_CONFIG_HOME, "magpie"))
   const home = process.env.HOME || homedir()
@@ -206,6 +215,13 @@ export async function resolveCallerKey(query, opts = {}) {
   // Only hit disk when we actually expect a gateway key (or have a session/reply to check)
   if (query.origin && query.origin !== "gateway-key") return null
 
+  // Fast path: if this session's caller key is already cached and we don't need
+  // a fresh failure error string from disk, skip disk I/O completely.
+  if (!query.wantError) {
+    const fast = cachedSessionKey(query.session, nowMs)
+    if (fast) return fast
+  }
+
   const delays = opts.delays ?? DEFAULT_DELAYS
   const sleep = opts.sleep ?? waitMs
   for (let i = 0; i < delays.length; i++) {
@@ -215,9 +231,6 @@ export async function resolveCallerKey(query, opts = {}) {
       cacheSession(query.session, found, nowMs)
       return found
     }
-    // If we already cached this session on an earlier turn, reuse it after one disk check
-    const cached = cachedSessionKey(query.session, nowMs)
-    if (cached && i === 0 && !query.wantError) return cached
   }
   return cachedSessionKey(query.session, nowMs)
 }
@@ -249,6 +262,7 @@ export function matchesKeyList(allowList, keyInfo, origin) {
 
 export function resetCallerKeys(resolver = null) {
   sessionCache.clear()
+  hostDataDir = ""
   cachedDataDir = ""
   customResolver = resolver
 }

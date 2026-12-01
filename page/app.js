@@ -185,8 +185,19 @@
       var cp = el("button", "", t("Copy link"))
       cp.type = "button"
       cp.addEventListener("click", function () {
+        var done = function () { cp.textContent = t("Copied") }
+        var fallback = function () {
+          try {
+            var ta = document.createElement("textarea")
+            ta.value = qrState.url; ta.style.position = "fixed"; ta.style.opacity = "0"
+            document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta)
+            done()
+          } catch (_) {}
+        }
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(qrState.url).then(function () { cp.textContent = t("Copied") }).catch(function () {})
+          navigator.clipboard.writeText(qrState.url).then(done).catch(fallback)
+        } else {
+          fallback()
         }
       })
       acts.appendChild(cp)
@@ -362,9 +373,10 @@
       tb.addEventListener("click", function () {
         testState[i] = { text: t("Testing…"), err: false }; render()
         var payload = JSON.stringify({ channel: c, lang: draft.lang })
+        // text/plain keeps POST a CORS simple request (no OPTIONS preflight) while keeping secrets out of URLs
         svcFetch(svcUrl("/test"), {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "text/plain;charset=UTF-8" },
           body: payload,
         }).catch(function () {
           return svcFetch(svcUrl("/test?data=" + encodeURIComponent(payload)))
@@ -380,7 +392,10 @@
     var rm = el("button", "quiet", t("Remove"))
     rm.type = "button"
     rm.addEventListener("click", function () {
-      if (qrState && qrState.channelIndex === i) stopQr()
+      if (qrState) {
+        if (qrState.channelIndex === i) stopQr()
+        else if (qrState.channelIndex > i) qrState.channelIndex--
+      }
       testState = {}; draft.channels.splice(i, 1); change(); render()
     })
     head.append(toggle(!c.off, t("Sending"), function (v) { if (v) delete c.off; else c.off = true; box.classList.toggle("paused", !v); change() }), rm)

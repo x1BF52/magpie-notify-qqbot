@@ -98,7 +98,12 @@ async function qqAccessToken(c, forceRefresh = false) {
       }
     }
     const ttl = Math.max(60, Number(data?.expires_in) || 7200)
-    qqTokens.set(cacheKey, { token, expiresAt: Date.now() + ttl * 1000 })
+    const exp = Date.now() + ttl * 1000
+    qqTokens.set(cacheKey, { token, expiresAt: exp })
+    if (qqTokens.size > 50) {
+      const tNow = Date.now()
+      for (const [k, v] of qqTokens) if (v.expiresAt <= tNow || qqTokens.size > 50) qqTokens.delete(k)
+    }
     return { ok: true, token }
   })().finally(() => {
     if (qqInFlight.get(cacheKey) === job) qqInFlight.delete(cacheKey)
