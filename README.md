@@ -106,7 +106,7 @@ Manual / JSON fields:
 - `scene`: `"c2c"` (QQ private chat, default), `"group"` (QQ group), `"channel"` (QQ guild channel), or `"dms"` (QQ guild DM)
 - `target`: `user_openid` / `group_openid` / `channel_id` / `guild_id` (also accepts shorthand fields `openid`, `groupOpenid`, `channelId`, `guildId`)
 - `sandbox`: `true` to use `https://sandbox.api.sgroup.qq.com` (default `false` -> `https://api.bot.qq.com`)
-- `markdown`: `true` for C2C/Group Markdown (`msg_type: 2`)
+- `markdown`: `true` by default for C2C/Group native Markdown (`msg_type: 2`), with automatic fallback to plain text (`msg_type: 0`) if a bot lacks native Markdown permission; set `false` to always send plain text
 - `sanitizeUrls`: `true` by default for C2C/Group plain text so URLs inside `includeText` do not trigger QQ's `40054005` URL rejection; set `false` to disable
 - Remember to add your VPS public outbound IP to the QQ Bot IP whitelist in QQ Open Platform.
 

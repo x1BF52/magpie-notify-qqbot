@@ -1227,6 +1227,16 @@ test("qqbot preserves AI Markdown blocks and falls back to plain text if Markdow
   expect(fallbackBody.content).toContain("https:\u200b//example.\u200bcom/a")
 })
 
+test("message() preserves Markdown newlines/code blocks and closes truncated code fences", () => {
+  const md = "## Summary\n\n- **Bold** item\n\n```js\nconst a = 1\nconst b = 2\n```"
+  const full = message({ agent: "claude", model: "sonnet", cwd: "" }, 60_000, true, md, options({ includeText: true, maxTextLength: 500, lang: "zh" }))
+  expect(full.body).toContain("## Summary\n\n- **Bold** item\n\n```js\nconst a = 1\nconst b = 2\n```")
+
+  const cut = message({ agent: "claude", model: "sonnet", cwd: "" }, 60_000, true, md, options({ includeText: true, maxTextLength: 38, lang: "zh" }))
+  expect(cut.body).toContain("```js")
+  expect(cut.body.endsWith("\n```")).toBe(true)
+})
+
 test("qqbot refreshes token once on 401 and sanitizes URLs in C2C plain text", async () => {
   let tokenCount = 0
   let sendCount = 0

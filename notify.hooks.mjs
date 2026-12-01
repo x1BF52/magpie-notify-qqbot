@@ -401,6 +401,16 @@ export function duration(ms, w) {
   return rest ? `${h} ${w.h} ${rest} ${w.min}` : `${h} ${w.h}`
 }
 
+function clipReply(text, max) {
+  const clean = String(text).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+  if (!clean) return ""
+  if (clean.length <= max) return clean
+  let cut = `${clean.slice(0, max)}…`
+  const fences = cut.match(/^```/gm)
+  if (fences && fences.length % 2 === 1) cut += "\n```"
+  return cut
+}
+
 export function message(turn, ms, ok, text, o, keyInfo = null) {
   const w = words[o.lang]
   const agent = names[turn.agent] ?? (turn.agent ? turn.agent[0].toUpperCase() + turn.agent.slice(1) : "Agent")
@@ -411,8 +421,8 @@ export function message(turn, ms, ok, text, o, keyInfo = null) {
   const keyLabel = keyInfo?.name || keyInfo?.id || ""
   if (keyLabel) lines.push(`${w.key}: ${keyLabel}`)
   if (o.includeText && text && o.maxTextLength) {
-    const flat = text.replace(/\s+/g, " ").trim()
-    if (flat) lines.push("", flat.length > o.maxTextLength ? `${flat.slice(0, o.maxTextLength)}…` : flat)
+    const clipped = clipReply(text, o.maxTextLength)
+    if (clipped) lines.push("", clipped)
   }
   return {
     title, body: lines.join("\n"), ok,

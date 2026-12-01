@@ -13,7 +13,15 @@
   function call(method, params) {
     var id = ++next
     return new Promise(function (resolve, reject) {
-      waiting.set(id, { resolve: resolve, reject: reject })
+      var timer = setTimeout(function () {
+        if (!waiting.has(id)) return
+        waiting.delete(id)
+        reject(new Error("magpie bridge timeout: " + method))
+      }, 15000)
+      waiting.set(id, {
+        resolve: function (v) { clearTimeout(timer); resolve(v) },
+        reject: function (e) { clearTimeout(timer); reject(e) },
+      })
       parent.postMessage({ magpie: 1, id: id, method: method, params: params }, "*")
     })
   }
