@@ -7,7 +7,7 @@
   var t = window.NotifyI18n.t
   var root = document.getElementById("root")
 
-  var DEFAULTS = { enabled: true, channels: [], minMinutes: 3, cooldownSeconds: 30, errors: true, agents: [], callerKeys: [], allOrigins: false, includeText: false, maxTextLength: 200, accounts: true, lang: "en" }
+  var DEFAULTS = { enabled: true, channels: [], minMinutes: 3, cooldownSeconds: 30, errors: true, agents: [], callerKeys: [], allOrigins: true, includeText: true, maxTextLength: 500, accounts: true, lang: "zh" }
   // kind -> { name, fields: [key, label, kind, required, choices?, fallback?] }
   var KINDS = {
     ntfy: { name: "ntfy", fields: [["topic", "Topic", "text", 1], ["server", "Server", "text"], ["token", "Token", "secret"], ["priority", "Priority", "number"]] },
@@ -40,7 +40,7 @@
   var note = ["", false]
   var busy = false
   var openMenu = null
-  var qrState = null // { status, taskId, url, matrix, msg, err, timer }
+  var qrState = null // { channelIndex, status, taskId, url, matrix, msg, err, timer }
   var testState = {} // channel index -> { text, err }
 
   function svcUrl(path) {
@@ -61,22 +61,32 @@
     qrState = null
   }
 
-  function startQr() {
+  window.addEventListener("beforeunload", stopQr)
+  document.addEventListener("visibilitychange", function () {
+    if (!qrState || !qrState.taskId) return
+    if (document.hidden) {
+      if (qrState.timer) { clearTimeout(qrState.timer); qrState.timer = null }
+    } else if (!qrState.timer) {
+      scheduleQrPoll()
+    }
+  })
+
+  function startQr(channelIndex) {
     stopQr()
     var url = svcUrl("/qqbot/qr/start")
     if (!url) {
-      qrState = { status: "error", url: "", matrix: null, msg: t("Plugin service unavailable. Restart Magpie (or container) after updating the plugin, or run node qqbot-login.mjs."), err: true, timer: null }
+      qrState = { channelIndex: channelIndex, status: "error", url: "", matrix: null, msg: t("Plugin service unavailable. Restart Magpie (or container) after updating the plugin, or run node qqbot-login.mjs."), err: true, timer: null }
       render()
       return
     }
-    qrState = { status: "loading", url: "", matrix: null, msg: t("Waiting for scan…"), err: false, timer: null }
+    qrState = { channelIndex: channelIndex, status: "loading", url: "", matrix: null, msg: t("Waiting for scan…"), err: false, timer: null }
     render()
     // Use GET (safe method) so Sec-Fetch-Site cross-site POST guards never block sandboxed iframes
     svcFetch(url + "?t=" + Date.now()).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status)
       return r.json()
     }).then(function (d) {
-      if (!qrState) return
+      if (!qrState || qrState.channelIndex !== channelIndex) return
       if (!d || !d.ok || !d.taskId) {
         qrState.status = "error"; qrState.msg = (d && d.error) || "Failed to start QR login"; qrState.err = true; render(); return
       }
@@ -84,28 +94,29 @@
       render()
       scheduleQrPoll()
     }).catch(function (e) {
-      if (!qrState) return
+      if (!qrState || qrState.channelIndex !== channelIndex) return
       qrState.status = "error"; qrState.msg = String(e && e.message || e) + " (" + url + ")"; qrState.err = true; render()
     })
   }
 
   function scheduleQrPoll() {
-    if (!qrState || !qrState.taskId) return
+    if (!qrState || !qrState.taskId || document.hidden) return
     var taskId = qrState.taskId
+    var idx = qrState.channelIndex
     qrState.timer = setTimeout(function () {
       if (!qrState || qrState.taskId !== taskId) return
       svcFetch(svcUrl("/qqbot/qr/poll?taskId=" + encodeURIComponent(taskId) + "&t=" + Date.now())).then(function (r) { return r.json() }).then(function (d) {
         if (!qrState || qrState.taskId !== taskId) return
         if (d && d.status === "completed" && d.appId) {
           stopQr()
-          applyQqCreds(d.appId, d.appSecret, d.userOpenid || "")
+          applyQqCreds(idx, d.appId, d.appSecret, d.userOpenid || "")
           note = [t("QQ Bot bound! Click Save below to apply."), false]
           render()
           return
         }
         if (d && d.status === "expired") {
           qrState.msg = t("QR expired, refreshing…"); render()
-          startQr()
+          startQr(idx)
           return
         }
         scheduleQrPoll()
@@ -115,24 +126,18 @@
     }, 2000)
   }
 
-  function applyQqCreds(appId, appSecret, userOpenid) {
-    // Drop default empty ntfy placeholder if present
-    draft.channels = draft.channels.filter(function (c) {
-      return !(c.type === "ntfy" && !String(c.topic || "").trim())
-    })
-    var existing = draft.channels.filter(function (c) {
-      return c.type === "qqbot" && (!c.appId || String(c.appId) === String(appId))
-    })[0]
-    if (existing) {
-      existing.appId = appId
-      existing.appSecret = appSecret
-      delete existing.clientSecret
-      if (userOpenid) { existing.target = userOpenid; delete existing.openid; delete existing.userOpenid }
-      if (!existing.scene) existing.scene = "c2c"
-      delete existing.off
-    } else {
-      draft.channels.push({ type: "qqbot", appId: appId, appSecret: appSecret, scene: "c2c", target: userOpenid })
+  function applyQqCreds(channelIndex, appId, appSecret, userOpenid) {
+    var target = draft.channels[channelIndex]
+    if (!target || target.type !== "qqbot") {
+      target = { type: "qqbot" }
+      draft.channels.push(target)
     }
+    target.appId = appId
+    target.appSecret = appSecret
+    delete target.clientSecret
+    if (userOpenid) { target.target = userOpenid; delete target.openid; delete target.userOpenid }
+    if (!target.scene) target.scene = "c2c"
+    delete target.off
     change()
   }
 
@@ -159,7 +164,7 @@
   }
 
   function qrBox() {
-    var box = el("div", "box qr-box")
+    var box = el("div", "qr-box")
     if (qrState.matrix) box.appendChild(buildQrSvg(qrState.matrix))
     var info = el("div", "qr-info")
     info.appendChild(el("div", "qr-title", t("Scan with mobile QQ to bind your bot")))
@@ -188,7 +193,7 @@
     }
     var rf = el("button", "", t("Refresh QR"))
     rf.type = "button"
-    rf.addEventListener("click", startQr)
+    rf.addEventListener("click", function () { startQr(qrState.channelIndex) })
     var cl = el("button", "quiet", t("Cancel"))
     cl.type = "button"
     cl.addEventListener("click", function () { stopQr(); render() })
@@ -340,11 +345,18 @@
 
   function channel(c, i) {
     var k = KINDS[c.type]
+    var isIncomplete = missing(c)
     var box = el("div", "box chan" + (c.off ? " paused" : ""))
     var head = el("div", "chan-head")
     head.appendChild(el("span", "title", k ? t(k.name) : String(c.type || "?")))
-    if (!c.off && missing(c)) head.appendChild(el("span", "warn", t("Incomplete, skipped")))
-    if (svcUrl("/test") && !missing(c)) {
+    if (!c.off && isIncomplete) head.appendChild(el("span", "warn", t("Incomplete, skipped")))
+    if (c.type === "qqbot") {
+      var qrb = el("button", isIncomplete ? "primary" : "quiet", t(isIncomplete ? "QR Bind" : "Re-bind QR"))
+      qrb.type = "button"
+      qrb.addEventListener("click", function () { startQr(i) })
+      head.appendChild(qrb)
+    }
+    if (svcUrl("/test") && !isIncomplete) {
       var tb = el("button", "quiet", t("Test"))
       tb.type = "button"
       tb.addEventListener("click", function () {
@@ -367,15 +379,22 @@
     }
     var rm = el("button", "quiet", t("Remove"))
     rm.type = "button"
-    rm.addEventListener("click", function () { testState = {}; draft.channels.splice(i, 1); change(); render() })
+    rm.addEventListener("click", function () {
+      if (qrState && qrState.channelIndex === i) stopQr()
+      testState = {}; draft.channels.splice(i, 1); change(); render()
+    })
     head.append(toggle(!c.off, t("Sending"), function (v) { if (v) delete c.off; else c.off = true; box.classList.toggle("paused", !v); change() }), rm)
     box.appendChild(head)
+    if (qrState && qrState.channelIndex === i) box.appendChild(qrBox())
     if (testState[i]) box.appendChild(el("div", "test-msg" + (testState[i].err ? " error" : ""), testState[i].text))
     if (k) {
-      var fields = renderFields(c, i, k.fields)
-      // optional per-channel gateway key filter
+      box.appendChild(renderFields(c, i, k.fields))
+      var det = el("details", "adv")
+      det.appendChild(el("summary", "", t("Advanced options")))
+      var advFields = k.advanced && k.advanced.length ? renderFields(c, i, k.advanced) : el("div", "fields")
+      // optional per-channel gateway key override (kept in Advanced to avoid duplicating the global filter)
       var kid = "c" + i + "callerKeys"
-      var klab = el("label", "", t("Only these keys (optional)"))
+      var klab = el("label", "", t("Channel-only keys (override)"))
       klab.htmlFor = kid
       var kinp = el("input")
       kinp.id = kid; kinp.type = "text"; kinp.spellcheck = false; kinp.placeholder = t("e.g. my-mac, my-pc")
@@ -386,14 +405,9 @@
         else delete c.callerKeys
         change()
       })
-      fields.append(klab, kinp)
-      box.appendChild(fields)
-      if (k.advanced && k.advanced.length) {
-        var det = el("details", "adv")
-        det.appendChild(el("summary", "", t("Advanced options")))
-        det.appendChild(renderFields(c, i, k.advanced))
-        box.appendChild(det)
-      }
+      advFields.append(klab, kinp)
+      det.appendChild(advFields)
+      box.appendChild(det)
     }
     return box
   }
@@ -402,7 +416,8 @@
   function renderBar() {
     bar.textContent = ""
     var d = dirty()
-    var s = el("span", "status" + (note[1] ? " error" : ""), note[0] || (d ? t("Unsaved changes") : ""))
+    var cls = "status" + (note[1] ? " error" : note[0] ? " ok" : "")
+    var s = el("span", cls, note[0] || (d ? t("Unsaved changes") : ""))
     var b = el("button", "primary", t("Save"))
     b.type = "button"
     b.disabled = !d || busy
@@ -435,17 +450,10 @@
     var ch = el("section")
     var h = el("div", "head")
     h.appendChild(el("h2", "", t("Channels")))
-    var acts = el("div", "head-actions")
-    var qrb = el("button", "primary", t("QQ QR Bind"))
-    qrb.type = "button"
-    qrb.addEventListener("click", startQr)
-    acts.appendChild(qrb)
-    acts.appendChild(menu(t("Add channel"), Object.keys(KINDS).map(function (k) { return [k, t(KINDS[k].name)] }), "", function (kind) {
+    h.appendChild(menu(t("Add channel"), Object.keys(KINDS).map(function (k) { return [k, t(KINDS[k].name)] }), "", function (kind) {
       draft.channels.push({ type: kind }); change(); render()
     }))
-    h.appendChild(acts)
     ch.appendChild(h)
-    if (qrState) ch.appendChild(qrBox())
     if (!draft.channels.length) ch.appendChild(el("div", "box empty", t("No channel yet. Nothing is sent.")))
     draft.channels.forEach(function (c, i) { ch.appendChild(channel(c, i)) })
     root.appendChild(ch)

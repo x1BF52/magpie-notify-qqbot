@@ -88,13 +88,16 @@ Optional fields are shown with their defaults where they have one. A channel mis
 
 ### QQ Official Bot (`qqbot`)
 
-Supports QQ Open Platform Bot OpenAPI v2 (`Authorization: QQBot <access_token>`), with automatic `access_token` caching (refreshed 60s before expiry), 401 retry, and **one-click QR-code login**:
+Supports QQ Open Platform Bot OpenAPI v2 (`Authorization: QQBot <access_token>`), with automatic `access_token` caching (refreshed 60s before expiry), 401 retry, and **one-click QR-code login** directly inside the Magpie Notify page (works in Docker & reverse proxy with no CLI needed):
+
+1. Open **Notify** in Magpie's sidebar, click **Add channel → QQ Official Bot**.
+2. Click **QR Bind** on the QQ Official Bot card, scan the QR code (or open the bind link) with mobile QQ, then click **Test** and **Save**.
+
+CLI alternative (optional):
 
 ```sh
 node qqbot-login.mjs --keys my-mac,my-pc --include-text
 ```
-
-Scanning the QR code / link with mobile QQ automatically obtains `appId`, `appSecret`, and `user_openid`, sends a test message, and saves the channel into Magpie's plugin options.
 
 Manual / JSON fields:
 

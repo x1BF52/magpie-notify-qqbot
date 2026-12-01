@@ -18,14 +18,16 @@
     },
     "options": {
       "enabled": true,
-      "channels": [{ "type": "ntfy", "topic": "" }],
+      "channels": [],
       "minMinutes": 3,
       "cooldownSeconds": 30,
       "errors": true,
       "agents": [],
       "callerKeys": [],
-      "includeText": false,
-      "lang": "en",
+      "allOrigins": true,
+      "includeText": true,
+      "maxTextLength": 500,
+      "lang": "zh",
       "accounts": true,
       "servicePort": 18427
     }

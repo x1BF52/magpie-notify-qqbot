@@ -8,6 +8,7 @@
   --accent: var(--magpie-accent, #3a5f8f);
   --soft: var(--magpie-accent-soft, #e8eef5);
   --red: var(--magpie-red, #b3402f);
+  --green: var(--magpie-green, #2a7e43);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--magpie-font, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif); }
@@ -52,10 +53,9 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 .status { color: var(--muted); }
 .status.error { color: var(--red); }
 .empty { padding: 14px 12px; color: var(--muted); }
-.head-actions { display: flex; align-items: center; gap: 8px; }
-.qr-box { padding: 14px; margin-bottom: 10px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-.qr-svg { width: 168px; height: 168px; flex: none; background: #fff; border-radius: 8px; padding: 6px; border: 1px solid var(--line); }
-.qr-info { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.qr-box { padding: 12px; border-top: 1px solid var(--line); display: flex; gap: 14px; align-items: center; flex-wrap: wrap; background: var(--bg); }
+.qr-svg { width: 156px; height: 156px; flex: none; background: #fff; border-radius: 8px; padding: 6px; border: 1px solid var(--line); }
+.qr-info { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .qr-info .qr-title { font-weight: 600; }
 .qr-info .qr-link { font-size: 12px; word-break: break-all; color: var(--accent); }
 .qr-info .qr-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -64,7 +64,8 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 .adv { border-top: 1px solid var(--line); }
 .adv summary { padding: 7px 12px; color: var(--muted); cursor: pointer; font-size: 12px; user-select: none; }
 .adv .fields { border-top: 0; padding-top: 2px; }
-.test-msg { font-size: 12px; color: var(--muted); padding: 0 12px 8px; }
+.test-msg { font-size: 12px; color: var(--green); padding: 0 12px 8px; }
 .test-msg.error { color: var(--red); }
+.status.ok { color: var(--green); }
 @media (max-width: 480px) { .fields { grid-template-columns: 1fr; gap: 4px; } }
 @media (prefers-reduced-motion: reduce) { .pop { animation: none; } .switch::after { transition: none; } }

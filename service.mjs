@@ -125,7 +125,13 @@ export async function handleRequest(req, res) {
       const taskId = u.searchParams.get("taskId") || ""
       const entry = tasks.get(taskId)
       if (!entry) return replyJson(req, res, 200, { ok: true, status: "expired" })
-      const got = await pollBindResult(taskId)
+      let got
+      try {
+        got = await pollBindResult(taskId)
+      } catch (e) {
+        // Keep polling through transient upstream hiccups instead of aborting the UI
+        return replyJson(req, res, 200, { ok: true, status: "pending", transientError: String(e?.message ?? e).slice(0, 120) })
+      }
       if (got.status === BindStatus.COMPLETED) {
         tasks.delete(taskId)
         const appSecret = decryptSecret(got.botEncryptSecret, entry.key)
