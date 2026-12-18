@@ -32,7 +32,11 @@
         ["server", "API Server (optional)", "text"]
       ]
     },
-    webhook: { name: "Custom webhook", fields: [["url", "Webhook URL", "text", 1]] }
+    webhook: {
+      name: "Custom webhook",
+      fields: [["url", "Webhook URL", "text", 1]],
+      advanced: [["markdown", "Markdown format", "bool", 0, null, false]]
+    }
   }
   var LANGS = [["en", "English"], ["zh", "中文"]]
 

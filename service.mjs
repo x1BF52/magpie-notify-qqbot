@@ -455,7 +455,7 @@ export async function handleRequest(req, res) {
       const check = await validateTestChannel(ch)
       if (!check.ok) return replyJson(req, res, 400, { ok: false, error: check.error })
       const zh = body?.lang === "zh"
-      const qqMd = ch.type === "qqbot" && ch.markdown !== false
+      const qqMd = (ch.type === "qqbot" && ch.markdown !== false) || (ch.type === "webhook" && !!ch.markdown)
       const m = zh
         ? {
             title: "✅ Magpie Notify 测试推送",

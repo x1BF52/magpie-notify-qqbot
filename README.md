@@ -79,7 +79,7 @@ node qqbot-login.mjs --keys my-mac,my-pc --include-text
 | `feishu` | `webhook`（可选 `secret` 加签） |
 | `dingtalk` | `webhook`（可选 `secret` 加签） |
 | `wecom` | `webhook` |
-| `webhook` | `url`（可选 `headers`） |
+| `webhook` | `url`（可选 `headers`, `markdown`；`markdown: true` 时额外附带格式化后的 `markdown` 字段） |
 
 任一渠道可加 `"off": true` 临时停用；缺必填字段的渠道会被跳过。
 

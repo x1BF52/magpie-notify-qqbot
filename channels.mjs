@@ -294,8 +294,15 @@ export const kinds = {
   // QQ Official Bot (QQ 开放平台机器人 API v2: 单聊 / 群聊 / 频道子频道 / 频道私信)
   qqbot: (c, m) => sendQqBot(c, m),
 
-  // anything else: the event as JSON
-  webhook: (c, m, o) => post(c.url, { title: m.title, body: m.body, event: m.event }, c.headers ?? {}, false, o),
+  // anything else: the event as JSON (optionally include pre-formatted markdown)
+  webhook: (c, m, o) => {
+    const payload = { title: m.title, body: m.body, event: m.event }
+    if (c.markdown) {
+      const md = formatQqMarkdown(m)
+      if (md) payload.markdown = md
+    }
+    return post(c.url, payload, c.headers ?? {}, false, o)
+  },
 }
 
 // what each kind needs before it can send

@@ -982,6 +982,14 @@ test("each channel posts where and what its service documents", async () => {
   await send({ type: "webhook", url: "https://hooks.example.com/x", headers: { "x-k": "v" } }, m)
   expect(calls.at(-1).init.headers["x-k"]).toBe("v")
   expect(JSON.parse(calls.at(-1).body)).toEqual({ title: "T", body: "B", event: { kind: "done" } })
+
+  await send({ type: "webhook", url: "https://hooks.example.com/x", markdown: true }, m)
+  expect(JSON.parse(calls.at(-1).body)).toEqual({
+    title: "T",
+    body: "B",
+    event: { kind: "done" },
+    markdown: "### T\n\nB",
+  })
 })
 
 test("Feishu and DingTalk sign with the robot's secret", async () => {
