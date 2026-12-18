@@ -8,11 +8,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { onRequest, onResponse, onSignIn, signInMessage, reset, settled, options, duration, message } from "./notify.hooks.mjs"
 import { opensTurn, ending, hasTools, firstWords, compacting, continued, notificationOnly, background, subagent, progressSummary } from "./turn.mjs"
-import { send, usable } from "./channels.mjs"
+import { send, usable, kinds, resetChannels } from "./channels.mjs"
 import { lookupFromDisk, matchesKeyList } from "./caller-keys.mjs"
 import { BindStatus, decryptSecret, qrConnect } from "./qqbot-qr.mjs"
 import { qrMatrix } from "./qr-matrix.mjs"
-import { handleRequest, resetServiceTasks } from "./service.mjs"
+import { handleRequest, resetServiceTasks, setResolveHostForTest } from "./service.mjs"
 
 const realFetch = globalThis.fetch
 let calls = []
@@ -1432,60 +1432,457 @@ test("qrMatrix generates valid square finder-patterned QR matrix for QQ bind URL
   expect(mat[1][1]).toBe(false)
 })
 
+async function invokeService(method, url, body, headers = {}) {
+  let status = 0, raw = "", respHeaders = {}
+  const chunks = body != null ? [Buffer.from(typeof body === "string" ? body : JSON.stringify(body))] : []
+  const req = {
+    method, url, headers,
+    on(ev, fn) {
+      if (ev === "data") for (const c of chunks) fn(c)
+      if (ev === "end") fn()
+    },
+  }
+  const res = {
+    writeHead(s, h) { status = s; respHeaders = h || {} },
+    end(b) { raw = String(b || "") },
+  }
+  await handleRequest(req, res)
+  let data = null
+  try { data = raw ? JSON.parse(raw) : null } catch {}
+  return { status, headers: respHeaders, raw, data }
+}
+
+async function servicePageToken() {
+  const page = await invokeService("GET", "/")
+  const match = page.raw.match(/<meta name="notify-token" content="([^"]+)">/)
+  return { page, token: match ? match[1] : "" }
+}
+
 test("service.mjs handles /qqbot/qr/start, /qqbot/qr/poll, and /test endpoints", async () => {
   resetServiceTasks()
-  const encrypt = (plain, keyB64) => {
-    const iv = randomBytes(12)
-    const cipher = createCipheriv("aes-256-gcm", Buffer.from(keyB64, "base64"), iv)
-    const ct = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()])
-    return Buffer.concat([iv, ct, cipher.getAuthTag()]).toString("base64")
-  }
-  let savedKey = ""
-  answer = (url, init) => {
-    const body = init?.body ? JSON.parse(init.body) : {}
-    if (url.endsWith("/lite/create_bind_task")) {
-      savedKey = body.key
-      return Response.json({ retcode: 0, data: { task_id: "srv-task-1" } })
+  setResolveHostForTest(async () => [{ address: "93.184.216.34", family: 4 }])
+  try {
+    const encrypt = (plain, keyB64) => {
+      const iv = randomBytes(12)
+      const cipher = createCipheriv("aes-256-gcm", Buffer.from(keyB64, "base64"), iv)
+      const ct = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()])
+      return Buffer.concat([iv, ct, cipher.getAuthTag()]).toString("base64")
     }
+    let savedKey = ""
+    answer = (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {}
+      if (url.endsWith("/lite/create_bind_task")) {
+        savedKey = body.key
+        return Response.json({ retcode: 0, data: { task_id: "srv-task-1" } })
+      }
+      if (url.endsWith("/lite/poll_bind_result")) {
+        return Response.json({
+          retcode: 0,
+          data: { status: BindStatus.COMPLETED, bot_appid: "109999", bot_encrypt_secret: encrypt("srv-sec", savedKey), user_openid: "U_SRV" },
+        })
+      }
+      return Response.json({ ok: true })
+    }
+
+    const { page, token } = await servicePageToken()
+    expect(page.status).toBe(200)
+    expect(page.headers["access-control-allow-origin"]).toBeUndefined()
+    expect(token).toBeDefined()
+
+    const started = await invokeService("POST", "/qqbot/qr/start", { token })
+    expect(started.status).toBe(200)
+    expect(started.data.ok).toBe(true)
+    expect(started.data.taskId).toBe("srv-task-1")
+    expect(started.data.url).toContain("task_id=srv-task-1")
+    expect(started.data.nonce).toBeDefined()
+    expect(Array.isArray(started.data.matrix)).toBe(true)
+
+    const polled = await invokeService("POST", "/qqbot/qr/poll", { token, taskId: "srv-task-1", nonce: started.data.nonce })
+    expect(polled.status).toBe(200)
+    expect(polled.data).toEqual({ ok: true, status: "completed", appId: "109999", appSecret: "srv-sec", userOpenid: "U_SRV" })
+
+    const tested = await invokeService("POST", "/test", { token, channel: ntfy, lang: "zh" })
+    expect(tested.status).toBe(200)
+    expect(tested.data.ok).toBe(true)
+  } finally {
+    setResolveHostForTest(null)
+    resetServiceTasks()
+  }
+})
+
+test("service.mjs rejects cross-site origins and omits ACAO", async () => {
+  resetServiceTasks()
+  const { token } = await servicePageToken()
+  const res = await invokeService("POST", "/qqbot/qr/start", { token }, { origin: "https://evil.com", host: "127.0.0.1:18427" })
+  expect(res.status).toBe(403)
+  expect(res.data).toEqual({ ok: false, error: "forbidden origin" })
+  expect(res.headers["access-control-allow-origin"]).toBeUndefined()
+  const opt = await invokeService("OPTIONS", "/test", null, { origin: "https://evil.com", host: "127.0.0.1:18427" })
+  expect(opt.status).toBe(403)
+  expect(opt.headers["access-control-allow-origin"]).toBeUndefined()
+  resetServiceTasks()
+})
+
+test("service.mjs allows Origin: null with a valid session token", async () => {
+  resetServiceTasks()
+  const { token } = await servicePageToken()
+  const res = await invokeService("POST", "/qqbot/qr/cancel", { token, taskId: "none" }, { origin: "null" })
+  expect(res.status).toBe(200)
+  expect(res.data).toEqual({ ok: true })
+  expect(res.headers["access-control-allow-origin"]).toBe("null")
+  resetServiceTasks()
+})
+
+test("service.mjs requires a valid session token for helper endpoints", async () => {
+  resetServiceTasks()
+  const { token } = await servicePageToken()
+  const missing = await invokeService("POST", "/qqbot/qr/cancel", { taskId: "x" })
+  expect(missing.status).toBe(403)
+  expect(missing.data).toEqual({ ok: false, error: "invalid session token" })
+  const wrongToken = token.slice(0, -1) + (token.endsWith("0") ? "1" : "0")
+  const wrong = await invokeService("POST", "/test", { token: wrongToken, channel: ntfy })
+  expect(wrong.status).toBe(403)
+  expect(wrong.data).toEqual({ ok: false, error: "invalid session token" })
+  resetServiceTasks()
+})
+
+test("service.mjs disables GET on side-effecting helper endpoints", async () => {
+  resetServiceTasks()
+  const t = await invokeService("GET", "/test")
+  expect(t.status).toBe(405)
+  expect(t.data).toEqual({ ok: false, error: "method not allowed" })
+  expect(t.headers.allow).toBe("POST")
+  const s = await invokeService("GET", "/qqbot/qr/start")
+  expect(s.status).toBe(405)
+  expect(s.data).toEqual({ ok: false, error: "method not allowed" })
+  expect(s.headers.allow).toBe("POST")
+  const p = await invokeService("GET", "/qqbot/qr/poll?taskId=x")
+  expect(p.status).toBe(405)
+  const c = await invokeService("GET", "/qqbot/qr/cancel")
+  expect(c.status).toBe(405)
+  resetServiceTasks()
+})
+
+test("service.mjs binds QR tasks to nonce and cancel clears the task", async () => {
+  resetServiceTasks()
+  setResolveHostForTest(async () => [{ address: "93.184.216.34", family: 4 }])
+  try {
+    answer = (url) => {
+      if (url.endsWith("/lite/create_bind_task")) return Response.json({ retcode: 0, data: { task_id: "nonce-task-1" } })
+      if (url.endsWith("/lite/poll_bind_result")) return Response.json({ retcode: 0, data: { status: BindStatus.PENDING } })
+      return Response.json({ ok: true })
+    }
+    const { token } = await servicePageToken()
+    const started = await invokeService("POST", "/qqbot/qr/start", { token })
+    expect(started.status).toBe(200)
+    const nonce = started.data.nonce
+    expect(nonce).toBeDefined()
+
+    const badPoll = await invokeService("POST", "/qqbot/qr/poll", { token, taskId: "nonce-task-1", nonce: "wrong" })
+    expect(badPoll.status).toBe(403)
+    expect(badPoll.data).toEqual({ ok: false, error: "invalid task nonce" })
+
+    const badCancel = await invokeService("POST", "/qqbot/qr/cancel", { token, taskId: "nonce-task-1", nonce: "wrong" })
+    expect(badCancel.status).toBe(403)
+    expect(badCancel.data).toEqual({ ok: false, error: "invalid task nonce" })
+
+    const pending = await invokeService("POST", "/qqbot/qr/poll", { token, taskId: "nonce-task-1", nonce })
+    expect(pending.status).toBe(200)
+    expect(pending.data).toEqual({ ok: true, status: "pending" })
+
+    const cancelled = await invokeService("POST", "/qqbot/qr/cancel", { token, taskId: "nonce-task-1", nonce })
+    expect(cancelled.status).toBe(200)
+    expect(cancelled.data).toEqual({ ok: true })
+
+    const after = await invokeService("POST", "/qqbot/qr/poll", { token, taskId: "nonce-task-1", nonce })
+    expect(after.status).toBe(200)
+    expect(after.data).toEqual({ ok: true, status: "expired" })
+  } finally {
+    setResolveHostForTest(null)
+    resetServiceTasks()
+  }
+})
+
+test("service.mjs /test rejects unsupported types and SSRF targets", async () => {
+  resetServiceTasks()
+  setResolveHostForTest(async () => [{ address: "93.184.216.34", family: 4 }])
+  try {
+    const { token } = await servicePageToken()
+    const call = (channel) => invokeService("POST", "/test", { token, channel, lang: "zh" })
+
+    const unsupported = await call({ type: "nope" })
+    expect(unsupported.status).toBe(400)
+    expect(unsupported.data).toEqual({ ok: false, error: "unsupported channel type" })
+
+    const badTokenUrl = await call({ type: "qqbot", appId: "1", appSecret: "s", target: "U", tokenUrl: "https://evil.example/tok" })
+    expect(badTokenUrl.status).toBe(400)
+    expect(badTokenUrl.data.ok).toBe(false)
+
+    const httpTokenUrl = await call({ type: "qqbot", appId: "1", appSecret: "s", target: "U", tokenUrl: "http://api.bot.qq.com/tok" })
+    expect(httpTokenUrl.status).toBe(400)
+
+    for (const url of ["http://127.0.0.1:8080", "http://169.254.169.254", "http://[::ffff:127.0.0.1]"]) {
+      const res = await call({ type: "webhook", url })
+      expect(res.status).toBe(400)
+      expect(res.data.ok).toBe(false)
+    }
+
+    setResolveHostForTest(async () => [{ address: "10.0.0.5", family: 4 }])
+    const dnsPrivate = await call({ type: "webhook", url: "https://rebind.example/hook" })
+    expect(dnsPrivate.status).toBe(400)
+    expect(dnsPrivate.data.ok).toBe(false)
+
+    setResolveHostForTest(async () => [{ address: "93.184.216.34", family: 4 }])
+    const allowed = await call({ type: "webhook", url: "https://hook.example.com/k" })
+    expect(allowed.status).toBe(200)
+    expect(allowed.data.ok).toBe(true)
+  } finally {
+    setResolveHostForTest(null)
+    resetServiceTasks()
+  }
+})
+
+test("qqbot rejects non-HTTPS tokenUrl and server", async () => {
+  expect(usable({ type: "qqbot", appId: "1", appSecret: "s", target: "U", tokenUrl: "http://api.bot.qq.com/token" })).toBe(false)
+  expect(usable({ type: "qqbot", appId: "1", appSecret: "s", target: "U", server: "http://api.bot.qq.com" })).toBe(false)
+  expect(usable({ type: "qqbot", appId: "1", appSecret: "s", target: "U", tokenUrl: "https://api.bot.qq.com/token", server: "https://api.bot.qq.com" })).toBe(true)
+  const badToken = await kinds.qqbot({ type: "qqbot", appId: "1", appSecret: "s", target: "U", tokenUrl: "http://api.bot.qq.com/token" }, { title: "T", body: "B", ok: true })
+  expect(badToken).toEqual({ ok: false, error: "invalid HTTPS URL" })
+  const badServer = await kinds.qqbot({ type: "qqbot", appId: "1", appSecret: "s", target: "U", server: "http://api.bot.qq.com" }, { title: "T", body: "B", ok: true })
+  expect(badServer).toEqual({ ok: false, error: "invalid HTTPS URL" })
+})
+
+test("qqbot concurrent 401 refreshes access token only once", async () => {
+  resetChannels()
+  let tokenCount = 0
+  let msgCount = 0
+  answer = (url) => {
+    if (url.endsWith("/app/getAppAccessToken")) {
+      tokenCount++
+      return Response.json({ access_token: `tok-${tokenCount}`, expires_in: 7200 })
+    }
+    msgCount++
+    if (msgCount <= 2) return new Response(JSON.stringify({ code: 11244, message: "expired" }), { status: 401 })
+    return Response.json({ id: "ok" })
+  }
+  const c = { type: "qqbot", appId: "concurrent-1", appSecret: "sec", target: "U1", markdown: false }
+  const [a, b] = await Promise.all([
+    send(c, { title: "A", body: "a", ok: true }),
+    send(c, { title: "B", body: "b", ok: true }),
+  ])
+  expect(a.ok).toBe(true)
+  expect(b.ok).toBe(true)
+  expect(tokenCount).toBe(2)
+})
+
+test("qqbot treats numeric-string business code as auth failure and refreshes token", async () => {
+  resetChannels()
+  let tokenCount = 0
+  let sendCount = 0
+  answer = (url) => {
+    if (url.endsWith("/app/getAppAccessToken")) {
+      tokenCount++
+      return Response.json({ access_token: `tok-${tokenCount}`, expires_in: 7200 })
+    }
+    sendCount++
+    if (sendCount === 1) return Response.json({ code: "11244", message: "expired" })
+    return Response.json({ id: "ok" })
+  }
+  const c = { type: "qqbot", appId: "strcode-1", appSecret: "sec", target: "U1", markdown: false }
+  const res = await send(c, { title: "T", body: "B", ok: true })
+  expect(res.ok).toBe(true)
+  expect(tokenCount).toBe(2)
+  expect(sendCount).toBe(2)
+})
+
+test("post() handles 2xx invalid JSON, plain text, empty body, and business error codes", async () => {
+  answer = () => new Response("{not json", { status: 200, headers: { "content-type": "application/json" } })
+  const bad = await send(ntfy, { title: "T", body: "B", ok: true })
+  expect(bad.ok).toBe(false)
+  expect(bad.status).toBe(200)
+  expect(bad.error).toBe("invalid json response")
+
+  answer = () => new Response("OK", { status: 200, headers: { "content-type": "text/plain" } })
+  const plain = await send({ type: "webhook", url: "https://example.com/hook" }, { title: "T", body: "B", ok: true })
+  expect(plain.ok).toBe(true)
+
+  answer = (url) => url.endsWith("/app/getAppAccessToken")
+    ? Response.json({ access_token: "tok-badjson", expires_in: 7200 })
+    : new Response("not json", { status: 200, headers: { "content-type": "text/plain" } })
+  const qqBad = await send({ type: "qqbot", appId: "badj-1", appSecret: "sec", target: "U1", markdown: false }, { title: "T", body: "B", ok: true })
+  expect(qqBad.ok).toBe(false)
+  expect(qqBad.error).toBe("invalid json response")
+
+  answer = () => new Response(JSON.stringify({ code: 40001 }), { status: 200, statusText: "OK", headers: { "content-type": "application/json" } })
+  const biz = await send(ntfy, { title: "T", body: "B", ok: true })
+  expect(biz.ok).toBe(false)
+  expect(biz.error).toBe("code 40001")
+
+  answer = () => new Response("", { status: 200 })
+  const empty = await send(ntfy, { title: "T", body: "B", ok: true })
+  expect(empty.ok).toBe(true)
+  expect(empty.status).toBe(200)
+
+  answer = () => Response.json({ code: "0" })
+  expect((await send(ntfy, { title: "T", body: "B", ok: true })).ok).toBe(true)
+  answer = () => Response.json({ code: "200" })
+  expect((await send(ntfy, { title: "T", body: "B", ok: true })).ok).toBe(true)
+})
+
+test("qqbot only falls back from Markdown on explicit markdown errors and preserves both errors", async () => {
+  resetChannels()
+  const sends = []
+  answer = (url, init) => {
+    if (url.endsWith("/app/getAppAccessToken")) return Response.json({ access_token: "tok-md-fb", expires_in: 7200 })
+    sends.push(JSON.parse(init.body))
+    if (sends.length === 1) return new Response(JSON.stringify({ message: "rate limited" }), { status: 429 })
+    if (sends.length === 2) return new Response(JSON.stringify({ message: "server error" }), { status: 500 })
+    if (sends.length === 3) return new Response(JSON.stringify({ code: 40054008, message: "markdown not allowed" }), { status: 400 })
+    if (sends.length === 4) return new Response(JSON.stringify({ message: "plain denied" }), { status: 400 })
+    return Response.json({ id: "ok" })
+  }
+  const c = { type: "qqbot", appId: "md-fallback-1", appSecret: "sec", target: "U1" }
+  const msg = { title: "T", body: "B", ok: true }
+
+  const r429 = await send(c, msg)
+  expect(r429.ok).toBe(false)
+  expect(sends).toHaveLength(1)
+
+  const r500 = await send(c, msg)
+  expect(r500.ok).toBe(false)
+  expect(sends).toHaveLength(2)
+
+  const r400 = await send(c, msg)
+  expect(r400.ok).toBe(false)
+  expect(sends).toHaveLength(4)
+  expect(r400.error).toContain("markdown:")
+  expect(r400.error).toContain("plain:")
+  expect(r400.error).toContain("markdown not allowed")
+  expect(r400.error).toContain("plain denied")
+
+  const ok = await send(c, msg)
+  expect(ok.ok).toBe(true)
+  expect(sends).toHaveLength(5)
+})
+
+test("qrConnect throws after maxConsecutiveErrors poll failures", async () => {
+  let polls = 0
+  answer = (url) => {
+    if (url.endsWith("/lite/create_bind_task")) return Response.json({ retcode: 0, data: { task_id: "err-task" } })
     if (url.endsWith("/lite/poll_bind_result")) {
-      return Response.json({
-        retcode: 0,
-        data: { status: BindStatus.COMPLETED, bot_appid: "109999", bot_encrypt_secret: encrypt("srv-sec", savedKey), user_openid: "U_SRV" },
-      })
+      polls++
+      return new Response(JSON.stringify({ retcode: 1, msg: "boom" }), { status: 500 })
     }
     return Response.json({ ok: true })
   }
+  let errors = 0
+  await expect(qrConnect({
+    pollMs: 1,
+    maxPollMs: 1,
+    maxConsecutiveErrors: 3,
+    onError: () => { errors++ },
+  })).rejects.toThrow("HTTP 500")
+  expect(errors).toBe(3)
+  expect(polls).toBe(3)
+})
 
-  const invoke = async (method, url, body) => {
-    let status = 0, raw = ""
-    const chunks = body ? [Buffer.from(JSON.stringify(body))] : []
+test("qrConnect throws after too many expired bind tasks", async () => {
+  let seq = 0, expired = 0
+  answer = (url) => {
+    if (url.endsWith("/lite/create_bind_task")) {
+      seq++
+      return Response.json({ retcode: 0, data: { task_id: `exp-${seq}` } })
+    }
+    if (url.endsWith("/lite/poll_bind_result")) {
+      return Response.json({ retcode: 0, data: { status: BindStatus.EXPIRED } })
+    }
+    return Response.json({ ok: true })
+  }
+  await expect(qrConnect({
+    pollMs: 1,
+    maxExpiredRefreshes: 2,
+    onExpired: () => { expired++ },
+  })).rejects.toThrow("expired too many times")
+  expect(expired).toBe(2)
+  expect(seq).toBe(3)
+})
+
+test("clipReply does not split emoji surrogate pairs", () => {
+  const text = "abc😀def"
+  const cut = message({ agent: "claude", cwd: "" }, 60_000, true, text, options({ includeText: true, maxTextLength: 4, lang: "zh" }))
+  const clipped = cut.body.split("\n").pop()
+  expect(clipped).toBe("abc…")
+  const last = clipped.charCodeAt(clipped.length - 2)
+  expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+
+  const full = message({ agent: "claude", cwd: "" }, 60_000, true, text, options({ includeText: true, maxTextLength: 5, lang: "zh" }))
+  expect(full.body.split("\n").pop()).toBe("abc😀…")
+})
+
+test("qqbot caches short-TTL tokens and send() passes redirect: error when noRedirect is set", async () => {
+  resetChannels()
+  let tokenCount = 0
+  let lastRedirect
+  answer = (url, init) => {
+    lastRedirect = init?.redirect
+    if (url.endsWith("/app/getAppAccessToken")) {
+      tokenCount++
+      return Response.json({ access_token: `short-${tokenCount}`, expires_in: 30 })
+    }
+    return Response.json({ id: "ok" })
+  }
+  const c = { type: "qqbot", appId: "short-ttl", appSecret: "sec", target: "U1", markdown: false }
+  expect((await send(c, { title: "T", body: "B", ok: true })).ok).toBe(true)
+  expect(lastRedirect).toBe("error")
+  expect((await send(c, { title: "T", body: "B", ok: true })).ok).toBe(true)
+  expect(tokenCount).toBe(1)
+
+  lastRedirect = undefined
+  expect((await send(ntfy, { title: "T", body: "B", ok: true }, { noRedirect: true })).ok).toBe(true)
+  expect(lastRedirect).toBe("error")
+})
+
+test("service.mjs rejects cross-site GET /, spoofed X-Forwarded-Host, and NAT64/6to4 SSRF", async () => {
+  resetServiceTasks()
+  setResolveHostForTest(async () => [{ address: "93.184.216.34", family: 4 }])
+  const call = async (method, url, body, headers = {}) => {
+    let status = 0, outHeaders = {}, raw = ""
+    const chunks = body != null ? [Buffer.from(JSON.stringify(body))] : []
     const req = {
-      method, url,
+      method, url, headers,
+      pause() {},
       on(ev, fn) {
         if (ev === "data") for (const c of chunks) fn(c)
         if (ev === "end") fn()
       },
     }
     const res = {
-      writeHead(s) { status = s },
+      writeHead(s, h = {}) { status = s; outHeaders = h },
       end(b) { raw = String(b || "") },
     }
     await handleRequest(req, res)
-    return { status, data: JSON.parse(raw) }
+    return { status, headers: outHeaders, raw }
   }
 
-  const started = await invoke("POST", "/qqbot/qr/start")
-  expect(started.status).toBe(200)
-  expect(started.data.ok).toBe(true)
-  expect(started.data.taskId).toBe("srv-task-1")
-  expect(started.data.url).toContain("task_id=srv-task-1")
-  expect(Array.isArray(started.data.matrix)).toBe(true)
+  const badGet = await call("GET", "/", null, { origin: "https://evil.com" })
+  expect(badGet.status).toBe(403)
+  expect(badGet.raw).not.toContain("notify-token")
 
-  const polled = await invoke("GET", "/qqbot/qr/poll?taskId=srv-task-1")
-  expect(polled.status).toBe(200)
-  expect(polled.data).toEqual({ ok: true, status: "completed", appId: "109999", appSecret: "srv-sec", userOpenid: "U_SRV" })
+  const spoof = await call("GET", "/health", null, {
+    host: "127.0.0.1:18427",
+    "x-forwarded-host": "evil.com, magpie.example.com",
+    origin: "https://evil.com",
+  })
+  expect(spoof.status).toBe(403)
 
-  const tested = await invoke("POST", "/test", { channel: ntfy, lang: "zh" })
-  expect(tested.status).toBe(200)
-  expect(tested.data.ok).toBe(true)
+  const page = await call("GET", "/", null, { host: "127.0.0.1:18427" })
+  const token = page.raw.match(/name="notify-token" content="([^"]+)"/)?.[1]
+  expect(token).toBeDefined()
+
+  const nat64 = await call("POST", "/test", { token, channel: { type: "webhook", url: "http://[64:ff9b::127.0.0.1]/" } })
+  expect(nat64.status).toBe(400)
+  const sixToFour = await call("POST", "/test", { token, channel: { type: "webhook", url: "http://[2002:7f00:1::]/" } })
+  expect(sixToFour.status).toBe(400)
+
+  resetServiceTasks()
 })

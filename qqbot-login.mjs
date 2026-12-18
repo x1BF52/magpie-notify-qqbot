@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // One-click QQ Official Bot QR-code binding CLI for gateway-notify.
 // Usage:
-//   node qqbot-login.mjs [--keys my-mac,my-pc] [--min-minutes 3] [--include-text] [--no-test] [--no-save]
+//   node qqbot-login.mjs [--keys my-mac,my-pc] [--min-minutes 3] [--include-text] [--no-test] [--no-save] [--show-secret]
 import { execFileSync } from "node:child_process"
+import { mkdtempSync, writeFileSync, chmodSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import { qrConnect } from "./qqbot-qr.mjs"
 import { qrMatrix } from "./qr-matrix.mjs"
 import { send } from "./channels.mjs"
 
 function parseArgs(argv) {
-  const args = { keys: null, minMinutes: null, includeText: null, lang: "zh", save: true, test: true, plugin: "" }
+  const args = { keys: null, minMinutes: null, includeText: null, lang: "zh", save: true, test: true, plugin: "", showSecret: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === "--keys" && argv[i + 1]) args.keys = argv[++i].split(",").map((s) => s.trim()).filter(Boolean)
@@ -18,6 +21,7 @@ function parseArgs(argv) {
     else if (a === "--plugin" && argv[i + 1]) args.plugin = argv[++i]
     else if (a === "--no-save") args.save = false
     else if (a === "--no-test") args.test = false
+    else if (a === "--show-secret") args.showSecret = true
     else if (a === "-h" || a === "--help") {
       console.log([
         "Usage: node qqbot-login.mjs [options]",
@@ -28,11 +32,37 @@ function parseArgs(argv) {
         "  --plugin <name>     Magpie plugin name/id (auto-detected by default)",
         "  --no-test           Skip sending a test push after binding",
         "  --no-save           Print options JSON instead of saving to magpie",
+        "  --show-secret       Print full credentials in --no-save mode (default: redacted)",
       ].join("\n"))
       process.exit(0)
     }
   }
   return args
+}
+
+function redactSecrets(obj) {
+  const copy = JSON.parse(JSON.stringify(obj))
+  const keys = ["appSecret", "clientSecret", "token", "key", "secret", "webhook", "url", "headers", "topic"]
+  if (Array.isArray(copy?.channels)) {
+    for (const c of copy.channels) {
+      if (!c || typeof c !== "object") continue
+      for (const k of keys) if (Object.hasOwn(c, k)) c[k] = "***REDACTED***"
+    }
+  }
+  return copy
+}
+
+function writeSecretTempFile(data) {
+  const dir = mkdtempSync(join(tmpdir(), "magpie-notify-"))
+  chmodSync(dir, 0o700)
+  const file = join(dir, "options.json")
+  writeFileSync(file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 })
+  chmodSync(file, 0o600)
+  return file
+}
+
+function shellQuote(s) {
+  return "'" + String(s).replace(/'/g, "'\\''") + "'"
 }
 
 function renderHalfBlockQr(matrix) {
@@ -148,17 +178,28 @@ async function main() {
 
   if (!args.save) {
     console.log("\n配置 JSON（--no-save 模式未自动写入）：")
-    console.log(JSON.stringify(next, null, 2))
+    if (args.showSecret) {
+      console.log("⚠️ 以下包含完整明文凭据，请勿分享或留存终端日志：")
+      console.log(JSON.stringify(next, null, 2))
+    } else {
+      console.log(JSON.stringify(redactSecrets(next), null, 2))
+      console.log("\n（敏感字段已脱敏；如需打印完整明文凭据请加 --show-secret，注意防止终端日志泄露）")
+    }
     return
   }
 
   try {
+    // magpie plugin options currently only accepts JSON via CLI arguments, not stdin
     execFileSync("magpie", ["plugin", "options", plugin, JSON.stringify(next)], { stdio: "inherit" })
     console.log(`\n✅ 已自动写入 Magpie 插件 (${plugin}) 配置！`)
   } catch (e) {
-    console.log(`\n⚠️ 自动写入 Magpie 配置失败（请确认已先执行 magpie plugin add 安装插件）：${e?.message ?? e}`)
-    console.log("你也可以手动执行：\n")
-    console.log(`magpie plugin options ${plugin} '${JSON.stringify(next)}'`)
+    const reason = e?.code || (e?.status != null ? `exit ${e.status}` : "unknown error")
+    console.log(`\n⚠️ 自动写入 Magpie 配置失败（请确认已先执行 magpie plugin add 安装插件，${reason}）`)
+    const file = writeSecretTempFile(next)
+    const dir = dirname(file)
+    console.log("你也可以手动执行（凭据已写入仅当前用户可读的临时文件，避免出现在终端日志中）：\n")
+    console.log(`magpie plugin options ${shellQuote(plugin)} "$(cat ${shellQuote(file)})"`)
+    console.log(`\n⚠️ 导入完成后请立即删除临时文件：rm -rf ${shellQuote(dir)}`)
   }
 }
 

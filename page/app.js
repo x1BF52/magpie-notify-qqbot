@@ -57,8 +57,25 @@
     })
   }
 
+  function getServiceToken() {
+    var m = document.querySelector('meta[name="notify-token"]')
+    return m ? String(m.getAttribute("content") || "") : ""
+  }
+
+  function svcPost(path, data, fetchOpts) {
+    var url = svcUrl(path)
+    return svcFetch(url, Object.assign({
+      method: "POST",
+      headers: { "content-type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify(Object.assign({}, data || {}, { token: getServiceToken() }))
+    }, fetchOpts || {}))
+  }
+
   function stopQr() {
     if (qrState && qrState.timer) clearTimeout(qrState.timer)
+    if (qrState && qrState.taskId && qrState.nonce) {
+      svcPost("/qqbot/qr/cancel", { taskId: qrState.taskId, nonce: qrState.nonce }, { keepalive: true }).catch(function () {})
+    }
     qrState = null
   }
 
@@ -72,7 +89,7 @@
     }
   })
 
-  function startQr(channelIndex) {
+  function startQr(channelIndex, expireCount) {
     stopQr()
     var url = svcUrl("/qqbot/qr/start")
     if (!url) {
@@ -80,51 +97,97 @@
       render()
       return
     }
-    qrState = { channelIndex: channelIndex, status: "loading", url: "", matrix: null, msg: t("Waiting for scan…"), err: false, timer: null }
+    var state = { channelIndex: channelIndex, status: "loading", url: "", matrix: null, msg: t("Waiting for scan…"), err: false, timer: null, inFlight: false, nonce: "", errors: 0, expireCount: expireCount || 0 }
+    qrState = state
     render()
-    // Use GET (safe method) so Sec-Fetch-Site cross-site POST guards never block sandboxed iframes
-    svcFetch(url + "?t=" + Date.now()).then(function (r) {
+    svcPost("/qqbot/qr/start", {}).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status)
       return r.json()
     }).then(function (d) {
-      if (!qrState || qrState.channelIndex !== channelIndex) return
+      if (qrState !== state) return
       if (!d || !d.ok || !d.taskId) {
-        qrState.status = "error"; qrState.msg = (d && d.error) || "Failed to start QR login"; qrState.err = true; render(); return
+        state.status = "error"; state.msg = (d && d.error) || "Failed to start QR login"; state.err = true; render(); return
       }
-      qrState.status = "ready"; qrState.taskId = d.taskId; qrState.url = d.url; qrState.matrix = d.matrix; qrState.msg = t("Waiting for scan…"); qrState.err = false
+      state.status = "ready"; state.taskId = d.taskId; state.url = d.url; state.matrix = d.matrix; state.msg = t("Waiting for scan…"); state.err = false
+      state.nonce = d.nonce || ""
+      state.errors = 0
+      state.expireCount = expireCount || 0
       render()
       scheduleQrPoll()
     }).catch(function (e) {
-      if (!qrState || qrState.channelIndex !== channelIndex) return
-      qrState.status = "error"; qrState.msg = String(e && e.message || e) + " (" + url + ")"; qrState.err = true; render()
+      if (qrState !== state) return
+      state.status = "error"; state.msg = String(e && e.message || e) + " (" + url + ")"; state.err = true; render()
     })
   }
 
   function scheduleQrPoll() {
-    if (!qrState || !qrState.taskId || document.hidden) return
-    var taskId = qrState.taskId
-    var idx = qrState.channelIndex
-    qrState.timer = setTimeout(function () {
-      if (!qrState || qrState.taskId !== taskId) return
-      svcFetch(svcUrl("/qqbot/qr/poll?taskId=" + encodeURIComponent(taskId) + "&t=" + Date.now())).then(function (r) { return r.json() }).then(function (d) {
-        if (!qrState || qrState.taskId !== taskId) return
+    if (!qrState || !qrState.taskId || document.hidden || qrState.timer || qrState.inFlight) return
+    var state = qrState
+    var taskId = state.taskId
+    var nonce = state.nonce || ""
+    var delay = state.errors > 0 ? Math.min(2000 * Math.pow(2, state.errors - 1), 30000) : 2000
+    state.timer = setTimeout(function () {
+      state.timer = null
+      if (qrState !== state || state.taskId !== taskId) return
+      state.inFlight = true
+      svcPost("/qqbot/qr/poll", { taskId: taskId, nonce: nonce }).then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status)
+        return r.json()
+      }).then(function (d) {
+        state.inFlight = false
+        if (qrState !== state || state.taskId !== taskId) return
         if (d && d.status === "completed" && d.appId) {
+          var targetIdx = state.channelIndex
+          state.taskId = ""
           stopQr()
-          applyQqCreds(idx, d.appId, d.appSecret, d.userOpenid || "")
+          applyQqCreds(targetIdx, d.appId, d.appSecret, d.userOpenid || "")
           note = [t("QQ Bot bound! Click Save below to apply."), false]
           render()
           return
         }
         if (d && d.status === "expired") {
-          qrState.msg = t("QR expired, refreshing…"); render()
-          startQr(idx)
+          state.taskId = ""
+          if ((state.expireCount || 0) >= 3) {
+            state.status = "error"; state.msg = "QR expired. Click Refresh QR."; state.err = true; render(); return
+          }
+          state.msg = t("QR expired, refreshing…"); render()
+          startQr(state.channelIndex, (state.expireCount || 0) + 1)
+          return
+        }
+        if (d && d.status === "failed") {
+          state.status = "error"; state.msg = d.error || "QR login failed"; state.err = true; state.taskId = ""; render(); return
+        }
+        if (d && d.status === "pending" && d.transientError) {
+          state.errors = (state.errors || 0) + 1
+          state.msg = t("Waiting for scan…") + " (" + d.transientError + ")"
+          render()
+          if (state.errors >= 10) {
+            state.status = "error"; state.err = true; state.taskId = ""; render(); return
+          }
+          scheduleQrPoll()
+          return
+        }
+        if (state.errors > 0) {
+          state.errors = 0
+          state.msg = t("Waiting for scan…")
+          render()
+        }
+        scheduleQrPoll()
+      }).catch(function (e) {
+        state.inFlight = false
+        if (qrState !== state || state.taskId !== taskId) return
+        state.errors = (state.errors || 0) + 1
+        if (state.errors >= 10) {
+          state.status = "error"
+          state.msg = String(e && e.message || e)
+          state.err = true
+          state.taskId = ""
+          render()
           return
         }
         scheduleQrPoll()
-      }).catch(function () {
-        if (qrState && qrState.taskId === taskId) scheduleQrPoll()
       })
-    }, 2000)
+    }, delay)
   }
 
   function applyQqCreds(channelIndex, appId, appSecret, userOpenid) {
@@ -378,15 +441,13 @@
       tb.type = "button"
       tb.addEventListener("click", function () {
         testState[i] = { text: t("Testing…"), err: false }; render()
-        var payload = JSON.stringify({ channel: c, lang: draft.lang })
         // text/plain keeps POST a CORS simple request (no OPTIONS preflight) while keeping secrets out of URLs
-        svcFetch(svcUrl("/test"), {
-          method: "POST",
-          headers: { "content-type": "text/plain;charset=UTF-8" },
-          body: payload,
-        }).catch(function () {
-          return svcFetch(svcUrl("/test?data=" + encodeURIComponent(payload)))
-        }).then(function (r) { return r.json() }).then(function (d) {
+        svcPost("/test", { channel: c, lang: draft.lang }).then(function (r) {
+          return r.json().catch(function () {
+            if (!r.ok) throw new Error("HTTP " + r.status)
+            return null
+          })
+        }).then(function (d) {
           testState[i] = d && d.ok ? { text: t("Test push sent!"), err: false } : { text: t("Test failed: ") + ((d && d.error) || "unknown"), err: true }
           render()
         }).catch(function (e) {

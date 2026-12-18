@@ -401,11 +401,18 @@ export function duration(ms, w) {
   return rest ? `${h} ${w.h} ${rest} ${w.min}` : `${h} ${w.h}`
 }
 
+function sliceSafe(text, end) {
+  if (end <= 0) return ""
+  if (end >= text.length) return text
+  const code = text.charCodeAt(end - 1)
+  return code >= 0xd800 && code <= 0xdbff ? text.slice(0, end - 1) : text.slice(0, end)
+}
+
 function clipReply(text, max) {
   const clean = String(text).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
   if (!clean) return ""
   if (clean.length <= max) return clean
-  let cut = `${clean.slice(0, max)}…`
+  let cut = `${sliceSafe(clean, max)}…`
   const fences = cut.match(/^```/gm)
   if (fences && fences.length % 2 === 1) cut += "\n```"
   return cut

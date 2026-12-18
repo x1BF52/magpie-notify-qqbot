@@ -29,8 +29,20 @@ export function buildConnectUrl(taskId, source = "", host = DEFAULT_HOST) {
   return `https://${host}/qqbot/openclaw/connect.html?task_id=${encodeURIComponent(taskId)}&source=${encodeURIComponent(source)}&_wv=2`
 }
 
+function combineSignals(signal, timeoutMs) {
+  if (!signal) return AbortSignal.timeout(timeoutMs)
+  if (typeof AbortSignal.any === "function") return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(new DOMException("The operation timed out", "TimeoutError")), timeoutMs)
+  timer.unref?.()
+  const onAbort = () => { clearTimeout(timer); ac.abort(signal.reason) }
+  if (signal.aborted) onAbort()
+  else signal.addEventListener("abort", onAbort, { once: true })
+  return ac.signal
+}
+
 async function postJson(url, body, timeoutMs = DEFAULT_TIMEOUT, signal) {
-  const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+  const sig = combineSignals(signal, timeoutMs)
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
@@ -77,7 +89,12 @@ function sleep(ms, signal) {
 export async function qrConnect(opts = {}) {
   const host = opts.host || DEFAULT_HOST
   const pollMs = opts.pollMs ?? DEFAULT_POLL_MS
+  const maxConsecutiveErrors = opts.maxConsecutiveErrors ?? 10
+  const maxExpiredRefreshes = opts.maxExpiredRefreshes ?? 5
+  const maxPollMs = opts.maxPollMs ?? 30_000
   const signal = opts.signal
+  let expiredCount = 0
+  let consecutiveErrors = 0
   for (;;) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError")
     const { taskId, key } = await createBindTask({ host, timeoutMs: opts.timeoutMs, signal })
@@ -88,9 +105,13 @@ export async function qrConnect(opts = {}) {
       let res
       try {
         res = await pollBindResult(taskId, { host, timeoutMs: opts.timeoutMs, signal })
+        consecutiveErrors = 0
       } catch (e) {
         if (signal?.aborted || e?.name === "AbortError") throw e
-        await sleep(pollMs, signal)
+        consecutiveErrors++
+        await opts.onError?.(e, consecutiveErrors)
+        if (consecutiveErrors >= maxConsecutiveErrors) throw e
+        await sleep(Math.min(pollMs * 2 ** (consecutiveErrors - 1), maxPollMs), signal)
         continue
       }
       if (res.status === BindStatus.COMPLETED) {
@@ -98,6 +119,8 @@ export async function qrConnect(opts = {}) {
         return { appId: res.botAppId, appSecret, userOpenid: res.userOpenid }
       }
       if (res.status === BindStatus.EXPIRED) {
+        expiredCount++
+        if (expiredCount > maxExpiredRefreshes) throw new Error("QR bind expired too many times")
         await opts.onExpired?.()
         break
       }
