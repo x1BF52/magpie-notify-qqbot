@@ -99,6 +99,8 @@ CLI alternative (optional):
 node qqbot-login.mjs --keys my-mac,my-pc --include-text
 ```
 
+> Pass `--no-save` to print redacted options JSON (add `--show-secret` only when you explicitly need plaintext credentials printed). If auto-saving fails, credentials are written to a `0600` temporary file instead of being printed to the terminal. When exposing the Notify page behind a reverse proxy with an extra origin host, you can list it in the `NOTIFY_ALLOWED_HOSTS` environment variable (comma-separated).
+
 Manual / JSON fields:
 
 - `appId`: Bot AppID from QQ Open Platform (`q.qq.com`)

@@ -178,11 +178,11 @@ export function lookupFromDisk(query) {
 
 function cacheSession(session, info, nowMs) {
   if (!session || !info || (!info.id && !info.name)) return
+  sessionCache.delete(session)
   sessionCache.set(session, { id: info.id, name: info.name, at: nowMs })
   if (sessionCache.size > MAX_SESSIONS) {
-    for (const [k, v] of sessionCache) {
-      if (nowMs - v.at > SESSION_TTL || sessionCache.size > MAX_SESSIONS) sessionCache.delete(k)
-    }
+    for (const [k, v] of sessionCache) if (nowMs - v.at > SESSION_TTL) sessionCache.delete(k)
+    while (sessionCache.size > MAX_SESSIONS) sessionCache.delete(sessionCache.keys().next().value)
   }
 }
 

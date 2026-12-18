@@ -52,6 +52,8 @@
 
   function svcFetch(url, opts) {
     var o = Object.assign({ credentials: "include" }, opts || {})
+    var method = String(o.method || "GET").toUpperCase()
+    if (method !== "GET" && method !== "HEAD") return fetch(url, o)
     return fetch(url, o).catch(function () {
       return fetch(url, Object.assign({}, opts || {}, { credentials: "omit" }))
     })
@@ -106,7 +108,7 @@
     }).then(function (d) {
       if (qrState !== state) return
       if (!d || !d.ok || !d.taskId) {
-        state.status = "error"; state.msg = (d && d.error) || "Failed to start QR login"; state.err = true; render(); return
+        state.status = "error"; state.msg = (d && d.error) || t("Failed to start QR login"); state.err = true; render(); return
       }
       state.status = "ready"; state.taskId = d.taskId; state.url = d.url; state.matrix = d.matrix; state.msg = t("Waiting for scan…"); state.err = false
       state.nonce = d.nonce || ""
@@ -148,14 +150,14 @@
         if (d && d.status === "expired") {
           state.taskId = ""
           if ((state.expireCount || 0) >= 3) {
-            state.status = "error"; state.msg = "QR expired. Click Refresh QR."; state.err = true; render(); return
+            state.status = "error"; state.msg = t("QR expired. Click Refresh QR."); state.err = true; render(); return
           }
           state.msg = t("QR expired, refreshing…"); render()
           startQr(state.channelIndex, (state.expireCount || 0) + 1)
           return
         }
         if (d && d.status === "failed") {
-          state.status = "error"; state.msg = d.error || "QR login failed"; state.err = true; state.taskId = ""; render(); return
+          state.status = "error"; state.msg = d.error || t("QR login failed"); state.err = true; state.taskId = ""; render(); return
         }
         if (d && d.status === "pending" && d.transientError) {
           state.errors = (state.errors || 0) + 1
@@ -178,6 +180,7 @@
         if (qrState !== state || state.taskId !== taskId) return
         state.errors = (state.errors || 0) + 1
         if (state.errors >= 10) {
+          if (state.nonce) svcPost("/qqbot/qr/cancel", { taskId: taskId, nonce: state.nonce }, { keepalive: true }).catch(function () {})
           state.status = "error"
           state.msg = String(e && e.message || e)
           state.err = true

@@ -11,6 +11,9 @@
   var themed = []
 
   function call(method, params) {
+    if (parent === window) {
+      return Promise.reject(new Error("not running inside Magpie iframe"))
+    }
     var id = ++next
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {

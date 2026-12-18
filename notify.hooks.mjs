@@ -51,6 +51,9 @@ let later = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t }
 let cancel = (t) => clearTimeout(t)
 let pending = new Set()
 
+// Conservative fallbacks when a caller omits options (matches upstream tests).
+// The opinionated fork preset (zh, allOrigins, includeText, maxTextLength: 500)
+// lives in package.json (magpie.options) and page/app.js (DEFAULTS).
 export const defaults = {
   enabled: true,
   channels: [],
@@ -408,13 +411,32 @@ function sliceSafe(text, end) {
   return code >= 0xd800 && code <= 0xdbff ? text.slice(0, end - 1) : text.slice(0, end)
 }
 
+function unclosedFence(text) {
+  let open = null
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/)
+    if (!m) continue
+    const ch = m[1][0]
+    const len = m[1].length
+    if (!open) {
+      if (ch === "`" && m[2].includes("`")) continue
+      open = { ch, len }
+    } else if (open.ch === ch && len >= open.len && m[2].trim() === "") {
+      open = null
+    }
+  }
+  return open ? open.ch.repeat(open.len) : ""
+}
+
 function clipReply(text, max) {
   const clean = String(text).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
   if (!clean) return ""
   if (clean.length <= max) return clean
-  let cut = `${sliceSafe(clean, max)}…`
-  const fences = cut.match(/^```/gm)
-  if (fences && fences.length % 2 === 1) cut += "\n```"
+  const head = sliceSafe(clean, max)
+  const fence = unclosedFence(head)
+  const endsWithFence = !fence && /^\s{0,3}(?:`{3,}|~{3,})\s*$/.test(head.slice(head.lastIndexOf("\n") + 1))
+  let cut = endsWithFence ? `${head}\n…` : `${head}…`
+  if (fence) cut += `\n${fence}`
   return cut
 }
 

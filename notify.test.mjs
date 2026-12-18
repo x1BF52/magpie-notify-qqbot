@@ -1886,3 +1886,17 @@ test("service.mjs rejects cross-site GET /, spoofed X-Forwarded-Host, and NAT64/
 
   resetServiceTasks()
 })
+
+test("clipReply handles tilde/indented fences and cuts right after a closing fence", () => {
+  const tilde = "~~~py\nprint(1)\nprint(2)\n~~~"
+  const c1 = message({ agent: "claude", cwd: "" }, 60_000, true, tilde, options({ includeText: true, maxTextLength: 14, lang: "zh" }))
+  expect(c1.body.endsWith("\n~~~")).toBe(true)
+
+  const indented = "  ```js\n  const x = 1\n  const y = 2\n  ```"
+  const c2 = message({ agent: "claude", cwd: "" }, 60_000, true, indented, options({ includeText: true, maxTextLength: 18, lang: "zh" }))
+  expect(c2.body.endsWith("\n```")).toBe(true)
+
+  const closed = "```js\na\n```\nmore text"
+  const c3 = message({ agent: "claude", cwd: "" }, 60_000, true, closed, options({ includeText: true, maxTextLength: 11, lang: "zh" }))
+  expect(c3.body.endsWith("```\n…")).toBe(true)
+})

@@ -34,6 +34,16 @@ export function isValidHttpsUrl(raw) {
 
 const nonEmpty = (v) => v != null && String(v).trim() !== ""
 
+async function readJsonBody(res) {
+  const raw = await res.text()
+  if (raw.trim() === "") return { ok: true, data: null, raw }
+  try {
+    return { ok: true, data: JSON.parse(raw), raw }
+  } catch {
+    return { ok: false, data: null, raw }
+  }
+}
+
 async function post(url, body, headers = {}, form = false, opts = {}) {
   const res = await fetch(url, {
     method: "POST",
@@ -42,22 +52,16 @@ async function post(url, body, headers = {}, form = false, opts = {}) {
     ...(opts.noRedirect ? { redirect: "error" } : {}),
     signal: AbortSignal.timeout(TIMEOUT),
   })
-  const raw = await res.text()
+  const parsed = await readJsonBody(res)
   const ct = String(res.headers?.get?.("content-type") || "").toLowerCase()
   const wantsJson = opts.expectJson === true || ct.includes("json")
-  let data = null
-  if (raw.trim() === "") {
-    data = null
-  } else {
-    try {
-      data = JSON.parse(raw)
-    } catch {
-      if (res.ok && !wantsJson) return { ok: true, status: res.status }
-      return res.ok
-        ? { ok: false, status: res.status, error: "invalid json response" }
-        : { ok: false, status: res.status, error: String(raw || res.statusText || "").slice(0, 200) }
-    }
+  if (!parsed.ok) {
+    if (res.ok && !wantsJson) return { ok: true, status: res.status }
+    return res.ok
+      ? { ok: false, status: res.status, error: "invalid json response" }
+      : { ok: false, status: res.status, error: String(parsed.raw || res.statusText || "").slice(0, 200) }
   }
+  const data = parsed.data
   // the IM robots answer 200 with an error code in the body
   const code = data?.code ?? data?.errcode ?? data?.err_code ?? data?.StatusCode
   const numCode = code != null && code !== "" ? Number(code) : NaN
@@ -124,15 +128,9 @@ async function qqAccessToken(c, failedToken = null) {
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT),
     })
-    const raw = await res.text()
-    let data = null
-    if (raw.trim() !== "") {
-      try {
-        data = JSON.parse(raw)
-      } catch {
-        return { ok: false, status: res.status, error: "invalid json response" }
-      }
-    }
+    const parsed = await readJsonBody(res)
+    if (!parsed.ok) return { ok: false, status: res.status, error: "invalid json response" }
+    const data = parsed.data
     const token = typeof data?.access_token === "string" ? data.access_token.trim() : ""
     if (!res.ok || !token) {
       return {

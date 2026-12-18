@@ -169,10 +169,9 @@ function apiHeaders(req, originInfo) {
   return headers
 }
 
-function replyJson(req, res, status, data, extraHeaders = {}) {
+function replyJson(req, res, status, data, extraHeaders = {}, originInfo = isAllowedOrigin(req)) {
   if (res.headersSent || res.writableEnded || res.destroyed) return
   const body = JSON.stringify(data)
-  const originInfo = isAllowedOrigin(req)
   res.writeHead(status, {
     ...apiHeaders(req, originInfo),
     ...(status === 413 ? { connection: "close" } : {}),
@@ -272,7 +271,10 @@ function withTimeout(promise, ms) {
   let timer
   return Promise.race([
     promise,
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms) }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("timeout")), ms)
+      timer.unref?.()
+    }),
   ]).finally(() => clearTimeout(timer))
 }
 
@@ -330,10 +332,11 @@ async function validateTestChannel(ch) {
 }
 
 export async function handleRequest(req, res) {
+  const originInfo = isAllowedOrigin(req)
   try {
+    if (!originInfo.allowed) return replyJson(req, res, 403, { ok: false, error: "forbidden origin" }, {}, originInfo)
+
     if (req.method === "OPTIONS") {
-      const originInfo = isAllowedOrigin(req)
-      if (!originInfo.allowed) return replyJson(req, res, 403, { ok: false, error: "forbidden origin" })
       res.writeHead(204, apiHeaders(req, originInfo))
       res.end()
       return
@@ -343,8 +346,6 @@ export async function handleRequest(req, res) {
     const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") : "/"
 
     if (req.method === "GET" && Object.hasOwn(STATIC_FILES, path)) {
-      const staticOrigin = isAllowedOrigin(req)
-      if (!staticOrigin.allowed) return replyJson(req, res, 403, { ok: false, error: "forbidden origin" })
       const [file, type] = STATIC_FILES[path]
       if (path === "/" || path === "/index.html") {
         const html = await readFile(join(PAGE_DIR, file), "utf8")
@@ -368,9 +369,6 @@ export async function handleRequest(req, res) {
       res.end(buf)
       return
     }
-
-    const originInfo = isAllowedOrigin(req)
-    if (!originInfo.allowed) return replyJson(req, res, 403, { ok: false, error: "forbidden origin" })
 
     if (POST_ONLY_PATHS.has(path) && req.method !== "POST") {
       return replyJson(req, res, 405, { ok: false, error: "method not allowed" }, { allow: "POST" })
