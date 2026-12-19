@@ -71,13 +71,45 @@
     return m ? String(m.getAttribute("content") || "") : ""
   }
 
+  function refreshServiceToken() {
+    var url = svcUrl("/")
+    if (!url) return Promise.resolve(false)
+    return svcFetch(url, { method: "GET", cache: "no-store" }).then(function (r) {
+      if (!r.ok) return false
+      return r.text().then(function (html) {
+        var match = /<meta\s+name=["']notify-token["']\s+content=["']([a-f0-9]+)["']/i.exec(html)
+        if (!match) return false
+        var meta = document.querySelector('meta[name="notify-token"]')
+        if (!meta) {
+          meta = document.createElement("meta")
+          meta.name = "notify-token"
+          document.head.appendChild(meta)
+        }
+        meta.setAttribute("content", match[1])
+        return true
+      })
+    }).catch(function () { return false })
+  }
+
   function svcPost(path, data, fetchOpts) {
     var url = svcUrl(path)
-    return svcFetch(url, Object.assign({
-      method: "POST",
-      headers: { "content-type": "text/plain;charset=UTF-8" },
-      body: JSON.stringify(Object.assign({}, data || {}, { token: getServiceToken() }))
-    }, fetchOpts || {}))
+    var payload = Object.assign({}, data || {})
+    function send() {
+      return svcFetch(url, Object.assign({
+        method: "POST",
+        headers: { "content-type": "text/plain;charset=UTF-8" },
+        body: JSON.stringify(Object.assign({}, payload, { token: getServiceToken() }))
+      }, fetchOpts || {}))
+    }
+    return send().then(function (r) {
+      if (r.status !== 403) return r
+      return r.clone().json().catch(function () { return null }).then(function (body) {
+        if (!body || body.error !== "invalid session token") return r
+        return refreshServiceToken().then(function (refreshed) {
+          return refreshed ? send() : r
+        })
+      })
+    })
   }
 
   function stopQr() {
