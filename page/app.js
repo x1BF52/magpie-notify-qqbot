@@ -34,7 +34,10 @@
     },
     webhook: {
       name: "Custom webhook",
-      fields: [["url", "Webhook URL", "text", 1]],
+      fields: [
+        ["url", "Webhook URL", "text", 1],
+        ["token", "Bearer Token", "secret"]
+      ],
       advanced: [["markdown", "Markdown format", "bool", 0, null, false]]
     }
   }

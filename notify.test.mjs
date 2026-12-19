@@ -983,13 +983,18 @@ test("each channel posts where and what its service documents", async () => {
   expect(calls.at(-1).init.headers["x-k"]).toBe("v")
   expect(JSON.parse(calls.at(-1).body)).toEqual({ title: "T", body: "B", event: { kind: "done" } })
 
-  await send({ type: "webhook", url: "https://hooks.example.com/x", markdown: true }, m)
+  await send({ type: "webhook", url: "https://hooks.example.com/x", markdown: true, token: "my-secret-tok" }, m)
+  expect(calls.at(-1).init.headers.Authorization).toBe("Bearer my-secret-tok")
   expect(JSON.parse(calls.at(-1).body)).toEqual({
     title: "T",
     body: "B",
     event: { kind: "done" },
     markdown: "### T\n\nB",
   })
+
+  await send({ type: "webhook", url: "https://hooks.example.com/x", token: "ignored", headers: { authorization: "Custom abc" } }, m)
+  expect(calls.at(-1).init.headers.authorization).toBe("Custom abc")
+  expect(calls.at(-1).init.headers.Authorization).toBeUndefined()
 })
 
 test("Feishu and DingTalk sign with the robot's secret", async () => {

@@ -294,14 +294,19 @@ export const kinds = {
   // QQ Official Bot (QQ 开放平台机器人 API v2: 单聊 / 群聊 / 频道子频道 / 频道私信)
   qqbot: (c, m) => sendQqBot(c, m),
 
-  // anything else: the event as JSON (optionally include pre-formatted markdown)
+  // anything else: the event as JSON (optionally include pre-formatted markdown & Bearer token)
   webhook: (c, m, o) => {
     const payload = { title: m.title, body: m.body, event: m.event }
     if (c.markdown) {
       const md = formatQqMarkdown(m)
       if (md) payload.markdown = md
     }
-    return post(c.url, payload, c.headers ?? {}, false, o)
+    const headers = c.headers && typeof c.headers === "object" && !Array.isArray(c.headers) ? { ...c.headers } : {}
+    const hasAuth = Object.keys(headers).some((k) => k.toLowerCase() === "authorization")
+    if (nonEmpty(c.token) && !hasAuth) {
+      headers.Authorization = `Bearer ${String(c.token).trim()}`
+    }
+    return post(c.url, payload, headers, false, o)
   },
 }
 
