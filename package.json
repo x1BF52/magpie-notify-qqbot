@@ -1,6 +1,6 @@
 {
   "name": "@magpie-community/gateway-notify",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "A push to your phone or team chat when an agent's turn is done or an account is signed out: ntfy, Bark, Gotify, Server酱, Feishu, DingTalk, WeCom, Telegram, QQ Official Bot or a webhook",
   "type": "module",
   "main": "./index.mjs",
